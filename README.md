@@ -67,6 +67,8 @@ If a hop is silent but a ship behind it answered, that hop is up and has probabl
 
 The **Apps** tab lists every app your ship knows is published, from the publishers it follows through `%treaty`. Search them, pick a publisher from the dropdown, **hide installed** or **hide uninstalled**, install with a click, or **add a publisher** by name to see what it offers.
 
+Click an app's name for its details: publisher, version, license, website and installs heard of nearby. For a desk you have, Sextant also reads your own ship. It shows where the desk syncs from, whether it's running, its revision and when that landed, and its hash (and whether that matches what the publisher lists). It also shows the file count and size, the kernel versions it runs on, and each agent it starts, with whether that agent is running.
+
 Apps you have get **Launch** and **Uninstall**. Launch opens the app inside Sextant, under its top bar, with a tab of its own next to Network, Pals and Apps. Several can be open at once and stay loaded while you look at the map; the tabs fit their names, and the strip scrolls once it fills. ✕ (or Esc) closes one and takes you back to where you opened it. Uninstall is the same as `|uninstall`: the app stops and its data stays, so reinstalling brings it back.
 
 **Popular with your pals.** Like [`%hits`](https://github.com/iko-soy/hits), Sextant gossips installs: each app you installed *from a publisher* is one anonymous "hit", shared with your mutual pals who run Sextant and relayed one more hop to theirs (via [`/lib/gossip`](https://github.com/fang-/suite)). Each install carries a random id, so relayed copies count once and an uninstall takes its hit back. The Apps tab can then rank apps as **popular** (installs heard of nearby) or **trending** (each install counts half as much each day), and shows apps you only know about through pals. Desks you made yourself (`|new-desk`, or installed from a file) are never shared, and **share my installs** turns it off.
@@ -77,11 +79,13 @@ Apps you have get **Launch** and **Uninstall**. Launch opens the app inside Sext
 
 The **Pals** tab puts the ships you care about on one page:
 
-- **Watching ★** at the top: add a ship by name, see each one's status, and ✕ to stop. You get a Landscape notification when a watched ship stops answering, comes back, or changes on Azimuth.
+- **Watching ★** at the top: add a ship by name, see each one's status, and ✕ to stop. You get a Landscape notification when a watched ship stops answering, comes back, or changes on Azimuth. **Send a test alert** shows you what one looks like.
 - **%pals** below it: mutuals, the pals you added (with a box to add more), and the ones who added you.
 - **Peers** on the right: every ship your ship has talked to, packed into a grid. Each galaxy is a band, open by default, with a bar for how much of it is live. Its stars are tiles with one pip per peer under them (live first, and in proportion once a pip stands for several ships); open a tile to spread its planets out as chips. Sort by most live, most peers, last answered or name; filter to live ships or pals; or flip to one flat list. Pals are outlined: ★ mutual, ☆ you added them, ⇠ they added you.
 
 **Is the count current?** Each galaxy band shows how long since its stalest peer was checked (green within 15 minutes, gold within the hour, red after that or never), and the header shows how much of the list was checked within the hour. **Recheck stale** asks every peer that's gone an hour without a check, stalest first; the **↻** on a band rechecks that galaxy now. A recheck keeps about 45 requests out at once and tops up as answers land, and the counts update as it goes. Asking a ship makes it a peer, so rechecking also grows the list with ships your ship hadn't heard from.
+
+Sextant also rechecks in the background, whether or not the page is open. The **auto** setting (off, 3h, 6h or 1d; 6h by default) is the longest any peer goes unchecked. Each minute it asks the stalest few, up to 40 at a time.
 
 ### Azimuth feed and owners
 
@@ -158,6 +162,9 @@ All routes are under `/apps/sextant/api` and return JSON. Owner-only routes need
 | `POST /apps/~p` | follow `~p` as a publisher through `%treaty` (owner) |
 | `POST /install/~p/desk` | install a desk from `~p`, reviving it if it was uninstalled (owner) |
 | `POST /uninstall/desk` | uninstall one of your desks, like `\|uninstall`; not `%base` or Sextant itself (owner) |
+| `GET /desk/name` | one of your desks: sync source, state, revision, hash, files, size, kernel, agents |
+| `POST /sweep/off`, `POST /sweep/~h6` | how often the background recheck covers every peer (owner; at least `~m30`) |
+| `POST /watch-test` | send yourself a sample watch alert in Landscape (owner) |
 | `POST /share/on`, `/share/off` | share your app installs with pals, or not (owner) |
 | `GET /events` | recent Azimuth events, newest first |
 | `GET /owner/0x…` | every point an address owns or is a proxy for |

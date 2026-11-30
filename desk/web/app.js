@@ -182,6 +182,8 @@ function buildTree(raw, at = Date.now()) {
 // children, and their children in turn, since those hang off their position.
 let showCold = false;
 try { showCold = localStorage.getItem('sextant-show-cold') === '1'; } catch {}
+let showEsc = true;
+try { showEsc = localStorage.getItem('sextant-show-esc') !== '0'; } catch {}
 function layoutNode(node) {
   const all = [...(node.allStars || []), ...(node.allPlanets || []), ...(node.allMoons || [])];
   const vis = showCold ? all : all.filter((k) => k.life !== 0);
@@ -602,7 +604,7 @@ function draw(now) {
   if (!reduceMotion && scanning()) { drawSweep(c, now); loop = true; } else sweepPrev = null;
   if (blips.length) { drawBlips(c, now); loop = true; }
   if (trace && T) { drawTrace(c, now); loop = true; }
-  if (T) drawEscapes(c);
+  if (T && showEsc) drawEscapes(c);
   if (T && !sky.fly) drawWatched(c);
   if (glides.length) { drawGlides(c, now); loop = true; }
   if (!sky.fly) {
@@ -752,7 +754,10 @@ function legend() {
     if (!n) return '';
     if (k === 'cold') return `<button data-cold class="${showCold ? '' : 'off'}" title="${showCold ? 'hide' : 'show'} ships that were spawned but never booted"><i class="dot cold"></i>never booted <span>${showCold ? n.toLocaleString() : 'hidden'}</span></button>`;
     return `<button data-focus="${k}" class="${sky.focus === k ? 'on' : ''}" title="${k === 'peer' ? 'show only ships your ship has talked to, and the galaxies and stars they live under' : `show only: ${label} (counts are galaxies and stars)`}"><i class="dot ${k}"></i>${label} <span>${n.toLocaleString()}</span></button>`;
-  }).join('');
+  }).join('') + (() => {
+    const n = escaping().length;
+    return n ? `<button data-esc class="${showEsc ? '' : 'off'}" title="${showEsc ? 'hide' : 'show'} the dashed arcs for pending escape requests"><i class="dash"></i>escapes <span>${showEsc ? n.toLocaleString() : 'hidden'}</span></button>` : '';
+  })();
   const oc = el.querySelector('[data-owner]');
   if (oc) oc.onclick = () => { OWNED = null; OWNER = null; OWNED_HOSTS = new Set(); sky.dirty = true; legend(); kick(); };
   el.querySelectorAll('[data-focus]').forEach((b) => (b.onclick = () => {
@@ -765,6 +770,12 @@ function legend() {
     try { localStorage.setItem('sextant-show-cold', showCold ? '1' : '0'); } catch {}
     for (const g of T.gals) layoutNode(g);
     sky.ctx = undefined; listedFor = undefined;
+    sky.dirty = true; legend(); kick();
+  };
+  const eb = el.querySelector('[data-esc]');
+  if (eb) eb.onclick = () => {
+    showEsc = !showEsc;
+    try { localStorage.setItem('sextant-show-esc', showEsc ? '1' : '0'); } catch {}
     sky.dirty = true; legend(); kick();
   };
 }
@@ -921,6 +932,7 @@ async function loadApps(ship, until = 0) {
   }
   const got = new Set(r.apps.map((a) => a.desk));
   const pending = r.desks.filter((d) => !got.has(d));
+  for (const a of r.apps) APPS_BY.set(a.ship + '/' + a.desk, a);
   const cards = r.apps.sort((a, b) => a.title.localeCompare(b.title)).map((a) => appCard(a)).join('');
   const status = pending.length && (waiting || r.apps.length)
     ? `<div class="muted appsnote">${waiting ? 'loading' : 'waiting on'} ${pending.length} more: ${pending.map((d) => '%' + esc(d)).join(' ')}</div>`
@@ -938,7 +950,8 @@ function appCard(a, withShip = false, rank = 0) {
   const by = withShip ? ` · <a href="#/${esc(a.ship)}" title="show ${esc(a.ship)} on the map">${esc(a.ship)}</a>` : '';
   const pop = a.n ? `<span class="pop" title="${a.n} install${a.n === 1 ? '' : 's'} heard of from pals and their pals${a.mine ? ', including yours' : ''}${a.t >= 0.05 ? ` · trending ${a.t.toFixed(1)}` : ''}">${a.n} nearby</span>` : '';
   const via = a.heard ? '<span class="muted" title="known only through pals, not through a publisher you follow"> · via pals</span>' : '';
-  return `<div class="app">${rank ? `<span class="rank">${rank}</span>` : ''}${icon}<div class="appbody"><div class="apptitle"><b>${esc(a.title || a.desk)}</b><span class="muted">%${esc(a.desk)} · ${esc(a.version)}${by}${via}</span></div>
+  const key = esc((a.ship || '') + '/' + a.desk);
+  return `<div class="app" data-key="${key}">${rank ? `<span class="rank">${rank}</span>` : ''}${icon}<div class="appbody"><div class="apptitle"><b class="appmore" role="button" tabindex="0" title="details">${esc(a.title || a.desk)}</b><span class="muted">%${esc(a.desk)} · ${esc(a.version)}${by}${via}</span></div>
     ${a.info ? `<div class="appinfo">${esc(a.info)}</div>` : ''}</div>
     <div class="appside">${pop}${a.installed ? installedBtns(a) : `<button class="appinstall" data-ship="${esc(a.ship || '')}" data-desk="${esc(a.desk)}" data-title="${esc(a.title || a.desk)}">Install</button>`}</div></div>`;
 }
@@ -952,8 +965,57 @@ function installedBtns(a) {
   const un = a.desk === 'base' ? '' : `<button class="appuninstall" data-desk="${d}" data-title="${t}" title="uninstall %${d}">Uninstall</button>`;
   return `<div class="appbtns">${launch}${un}</div>`;
 }
+// app details, under the card: what the catalog says, and for an installed
+// desk what our own ship says about it (kiln, clay, gall). Opening one
+// asks the agent each time; a big desk takes a second or two to size up.
+const APPS_BY = new Map();
+const OPEN_APPS = new Set();
+const kb = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B');
+const shortHash = (h) => (h ? h.replace(/^0v/, '').split('.').slice(-1)[0] : '');
+async function appDetails(card) {
+  const key = card.dataset.key, a = APPS_BY.get(key);
+  const parent = card.parentElement;
+  let box = [...parent.querySelectorAll(':scope > .appdetail')].find((b) => b.dataset.key === key);
+  // one open at a time per list; clicking the open one closes it
+  parent.querySelectorAll(':scope > .appdetail').forEach((b) => { b.remove(); OPEN_APPS.delete(b.dataset.key); });
+  parent.querySelectorAll(':scope > .app.open').forEach((c) => c.classList.remove('open'));
+  if (box || !a) return;
+  OPEN_APPS.add(key); card.classList.add('open');
+  box = document.createElement('div'); box.className = 'appdetail'; box.dataset.key = key;
+  // in a grid, open below the whole row so the row keeps its cards
+  let end = card;
+  for (let n = card.nextElementSibling; n && n.classList.contains('app') && n.offsetTop === card.offsetTop; n = n.nextElementSibling) end = n;
+  end.after(box);
+  const last = a.at?.length ? Math.max(...a.at) : 0, first = a.at?.length ? Math.min(...a.at) : 0;
+  const pub = a.ship ? `<a href="#/${esc(a.ship)}">${esc(a.ship)}</a>` : '<span class="muted">—</span>';
+  const head = `<div><dt>publisher</dt><dd>${pub}</dd></div>${fact('version', a.version)}${fact('license', a.license)}
+    <div><dt>website</dt><dd>${okUrl(a.website) ? `<a href="${esc(a.website)}" target="_blank" rel="noopener noreferrer">${esc(a.website.replace(/^https?:\/\//, ''))}</a>` : '<span class="muted">—</span>'}</dd></div>
+    ${fact('app', (a.title || a.desk) + ' %' + a.desk)}${fact('nearby installs', a.n ? `${a.n}${a.mine ? ' (incl. yours)' : ''}` : '0')}${a.n ? fact('latest install', ago(last)) + fact('first heard', ago(first)) : ''}
+    ${a.hash && !a.installed ? fact('published hash', shortHash(a.hash)) : ''}`;
+  box.innerHTML = `<dl class="facts">${head}</dl>${a.installed ? '<div class="muted">reading the desk…</div>' : ''}`;
+  if (!a.installed) return;
+  let d;
+  try { d = await get('/desk/' + encodeURIComponent(a.desk)); } catch { d = null; }
+  if (!box.isConnected) return;
+  if (!d || !d.here) { box.querySelector('div.muted').textContent = 'not on this ship'; return; }
+  const same = a.hash && d.hash === a.hash;
+  const ags = d.agents.length ? d.agents.map((g) => `<span class="ag${g.live ? '' : ' off'}" title="${g.live ? 'running' : 'not running'}">%${esc(g.name)}</span>`).join('') : '<span class="muted">none</span>';
+  box.innerHTML = `<dl class="facts">${head}
+    <div><dt>syncs from</dt><dd>${d.sync ? `<a href="#/${esc(d.sync.ship)}">${esc(d.sync.ship)}</a> %${esc(d.sync.desk)}` : '<span class="muted">local (not synced)</span>'}</dd></div>
+    ${fact('state', d.zest === 'live' ? 'running' : d.zest === 'held' ? 'held (kernel mismatch)' : 'suspended')}
+    ${fact('revision', d.rev)}${fact('updated', d.updated ? ago(d.updated) : null)}
+    <div><dt>hash</dt><dd title="${esc(d.hash)}">${esc(shortHash(d.hash))}${a.hash ? (same ? ' <span class="on">= published</span>' : ' <span class="warn">≠ published</span>') : ''}</dd></div>
+    ${fact('files', d.files.toLocaleString())}${fact('size', kb(d.bytes))}
+    ${fact('kernel', d.kelvins.join(', ') || null)}${d.blocked.length ? fact('blocked on', d.blocked.join(', ')) : ''}
+    </dl><div class="ags"><span class="muted">agents</span>${ags}</div>`;
+}
 // install buttons, and icons that fail to load fall back to a lettered tile
 function wireApps(el, ship) {
+  el.querySelectorAll('.appmore').forEach((t) => {
+    t.onclick = () => appDetails(t.closest('.app'));
+    t.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); t.click(); } };
+  });
+  for (const k of OPEN_APPS) { const c = [...el.querySelectorAll('.app')].find((x) => x.dataset.key === k); if (c) appDetails(c); else OPEN_APPS.delete(k); }
   el.querySelectorAll('.appinstall').forEach((b) => (b.onclick = () => installApp(ship || b.dataset.ship, b)));
   el.querySelectorAll('.applaunch').forEach((b) => (b.onclick = () => launchApp(b.dataset.url, b.dataset.title)));
   el.querySelectorAll('.appuninstall').forEach((b) => (b.onclick = () => uninstallApp(b)));
@@ -1808,6 +1870,8 @@ function peerTree(el, peers) {
     if (pa) pa.onclick = () => { if (anyOpen) roots.forEach((g) => ptUi.shut.add(g.ship)); else ptUi.shut.clear(); draw(); };
     const more = el.querySelector('.ptree > .more');
     if (more) more.onclick = () => { cap += RENDER_CAP; draw(); };
+    const as = el.querySelector('.autosel');
+    if (as) as.onchange = () => setAutoSweep(as);
     const sb = el.querySelector('.sweepbtn');
     if (sb) sb.onclick = () => (SWEEP.running ? stopSweep() : startSweep(all.filter(isStale), null));
   };
@@ -1851,7 +1915,16 @@ function freshLine(all) {
   const btn = SWEEP.running
     ? `<span class="muted">rechecking${SWEEP.label ? ' ' + esc(SWEEP.label) : ''} · ${SWEEP.done.toLocaleString()} of ${SWEEP.total.toLocaleString()} · ${SWEEP.out.size} out</span><button class="sweepbtn">stop</button>`
     : st ? `<button class="sweepbtn" title="ask every peer not checked in the last hour, stalest first, at most 50 at a time">recheck ${st.toLocaleString()} stale</button>` : '<span class="muted">all checked within the hour</span>';
-  return `${bar}<span class="muted">${pct(f + a)}% checked within the hour</span>${btn}`;
+  return `${bar}<span class="muted">${pct(f + a)}% checked within the hour</span>${btn}${autoSel()}`;
+}
+// the agent's own background sweep: every peer re-asked at least this often,
+// whether or not the page is open
+const AUTO_SWEEP = [[0, 'off'], [10800, '3h'], [21600, '6h'], [86400, '1d']];
+const autoSel = () => `<label class="autosweep muted" title="sextant rechecks peers in the background, a few at a time, so none goes longer than this unchecked">auto <select class="autosel" aria-label="Background recheck">${AUTO_SWEEP.map(([v, t]) => `<option value="${v}"${(me?.sweep || 0) === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
+async function setAutoSweep(sel) {
+  const v = +sel.value, was = me?.sweep || 0;
+  const r = await fetch(`${API}/sweep/${v ? '~s' + v : 'off'}`, { method: 'POST', credentials: 'include' }).catch(() => null);
+  if (r && r.ok) { if (me) me.sweep = v || null; } else sel.value = String(was);
 }
 
 // a recheck sweep: keep up to ~45 probes out (the agent caps at 50, shared
@@ -1940,7 +2013,8 @@ function drawWatch(w) {
       </form></div>
     <div class="watchgrid">${w.length ? w.map((s) => `<div class="wship">${dot(s.status)}<a href="#/${esc(s.ship)}" class="nm">${esc(s.ship)}</a><span class="meta">${esc(s.status === 'live' && s.last ? shortAgo(s.last) : s.status || '')}</span><button class="unwatch" data-ship="${esc(s.ship)}" title="stop watching ${esc(s.ship)}" aria-label="stop watching ${esc(s.ship)}">✕</button></div>`).join('')
       : '<div class="empty">Not watching any ships.</div>'}</div>
-    <div class="muted watchhelp">Watched ships are checked every 5 minutes. You get a Landscape notification when one stops answering, comes back, or changes on Azimuth (breach, key change, escape, transfer).</div>`;
+    <div class="muted watchhelp">Watched ships are checked every 5 minutes. You get a Landscape notification when one stops answering, comes back, or changes on Azimuth (breach, key change, escape, transfer).
+      ${me?.hark ? '<button class="watchtest" title="send yourself a sample alert now">send a test alert</button><span id="watchtestnote"></span>' : ''}</div>`;
   const send = async (ship, add) => {
     const r = await fetch(`${API}/watch/${ship}`, { method: add ? 'POST' : 'DELETE', credentials: 'include' }).catch(() => null);
     if (!r || !r.ok) { $('watchnote').textContent = r && r.status === 403 ? 'log in first' : r && r.status === 400 ? 'not a ship name' : 'failed'; return; }
@@ -1952,6 +2026,13 @@ function drawWatch(w) {
   };
   $('watchform').onsubmit = (e) => { e.preventDefault(); const sh = normalize($('watchq').value); if (sh) send(sh, true); else $('watchnote').textContent = 'enter a ship name'; };
   el.querySelectorAll('.unwatch').forEach((b) => (b.onclick = () => send(b.dataset.ship, false)));
+  const wt = el.querySelector('.watchtest');
+  if (wt) wt.onclick = async () => {
+    wt.disabled = true;
+    const r = await fetch(`${API}/watch-test`, { method: 'POST', credentials: 'include' }).catch(() => null);
+    $('watchtestnote').textContent = r && r.ok ? ' sent · check Landscape' : r && r.status === 403 ? ' log in first' : ' failed';
+    setTimeout(() => { wt.disabled = false; }, 3000);
+  };
 }
 
 // ---------------------------------------------------------------- apps
@@ -2049,6 +2130,7 @@ function drawApps(c) {
   const heard = apps.reduce((t, a) => t + a.n, 0);
   $('appn').textContent = `${shown.length} of ${apps.length} · ${pubs.size} publishers · ${heard} installs heard of`;
   const el = $('appgrid');
+  for (const a of apps) APPS_BY.set((a.ship || '') + '/' + a.desk, a);
   el.innerHTML = shown.length ? shown.map((a, i) => appCard(a, true, appsUi.sort === 'az' ? 0 : i + 1)).join('') : `<div class="empty">${apps.length ? 'No apps match.' : 'No apps yet. Add a publisher above to see what it offers.'}</div>`;
   wireApps(el);
 }

@@ -194,6 +194,7 @@ b.on { color: var(--live); font-weight: 600; }
 .hud.scanhud span { background: color-mix(in srgb, var(--sky-bg) 75%, transparent); padding: 1px 6px; border-radius: 4px; }
 .hud.scanhud span:empty { display: none; }
 .hud.legend button.off { opacity: .55; }
+.hud.legend .dash { width: 14px; border-top: 1.5px dashed var(--accent); }
 #view { display: flex; flex-direction: column; gap: 14px; }
 .sigil { border-radius: 12px; display: grid; place-items: center; }
 .sigil svg { width: 60px; height: 60px; }
@@ -494,3 +495,54 @@ b.palc { color: var(--accent); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .ptree .age.sweeping { animation: none; text-decoration: underline dotted; } }
 .ptree .rb { flex: none; border: 0; padding: 0 3px; font-size: 12px; line-height: 1; color: var(--muted); background: none; }
 .ptree .rb:hover { color: var(--accent); }
+
+/* app details */
+.app .appmore { cursor: pointer; }
+
+.app .appmore:hover, .app .appmore:focus-visible { color: var(--accent); outline: none; }
+.appdetail { grid-column: 1 / -1; border: 1px solid var(--line); border-top: 2px solid var(--accent); border-radius: 8px; padding: 8px 10px; background: var(--bg); display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.appdetail .facts { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 12px; margin: 0; }
+.appdetail .facts dd { font-size: 12px; }
+.appdetail .on { color: var(--live); }
+.appdetail .warn { color: var(--accent); }
+.appdetail .ags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.appdetail .ag { font: 11px var(--mono); padding: 1px 6px; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--live) 45%, var(--line)); }
+.appdetail .ag.off { border-color: var(--line); color: var(--muted); text-decoration: line-through; }
+/* background sweep, test alert */
+.fresh .autosweep { display: inline-flex; gap: 4px; align-items: center; font-size: 11px; }
+.fresh .autosweep select { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px; font: 11px var(--mono); }
+.fresh .sweepbtn + .autosweep, .fresh .muted + .autosweep { margin-left: 8px; }
+.watchhelp .watchtest { font-size: 11px; padding: 2px 9px; margin-left: 6px; }
+
+/* ---- phones ---- */
+@media (max-width: 760px) {
+  .top { gap: 8px 12px; padding: 8px 12px; }
+  .brand { letter-spacing: .2em; font-size: 13px; }
+  .brand img { width: 24px; height: 24px; }
+  .tabs a { padding: 5px 8px; }
+  #search { flex-basis: 100%; max-width: none; order: 4; }
+  .host { display: none; }
+  .crumbs { padding: 8px 12px 0; min-height: 0; font-size: 12px; }
+  .crumbnote { display: none; }
+  main { padding: 10px 10px 18px; gap: 12px; }
+  .card { padding: 12px; }
+  .stage { height: 62vh; min-height: 340px; }
+  .hud.title { left: 10px; top: 10px; right: 50px; }
+  .hud.title span { font-size: 11px; }
+  .hud.scanhud { top: auto; bottom: 10px; right: 10px; max-width: 46%; }
+  .hud.scanhud button { height: 28px; font-size: 11px; padding: 3px 8px; }
+  .hud.legend { right: auto; max-width: 52%; bottom: 10px; }
+  .hud.legend button { font-size: 10px; padding: 2px 7px; gap: 4px; }
+  .hud.toasts { bottom: 120px; max-width: 90%; }
+  .hud.zoom { right: 10px; top: 10px; }
+  .hud.zoom button { width: 36px; height: 36px; }
+  .appdir .ltitle { flex-wrap: wrap; row-gap: 2px; }
+  .appdetail .facts { grid-template-columns: 1fr 1fr; }
+  .appdetail .facts dt { font-size: 10px; }
+  .app { padding: 7px 6px; gap: 8px; }
+  .app .rank { width: 14px; font-size: 11px; }
+  .appfilters { gap: 8px; }
+  .fresh { flex-wrap: wrap; row-gap: 6px; }
+  .fresh .sweepbtn { margin-left: 0; }
+}
+.app.open { border-color: var(--accent); }

@@ -24,7 +24,7 @@
 /-  vitals, docket
 /+  default-agent, dbug, server, gossip
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7)
 +$  state-0  [%0 public=?]
 ::  tree: cached /api/tree body, rebuilt by a behn timer; not persisted
 ::  next: when that timer fires, so a reload can cancel it
@@ -104,6 +104,23 @@
       events=(list event)
       watch=(set ship)
   ==
+::  sweep: keep every peer checked at least this often, in the background
+::  (a few at a time, stalest first); ~ for off
+::
++$  state-7
+  $:  %7
+      public=?
+      next=(unit @da)
+      tree=(unit octs)
+      probes=(map ship probe)
+      dirty=?
+      share=?
+      mine=(map [ship desk] [at=@da id=@uv])
+      hits=(map [ship desk] app-hits)
+      events=(list event)
+      watch=(set ship)
+      sweep=(unit @dr)
+  ==
 +$  event  [at=@da who=ship what=ev]
 +$  ev
   $%  [%breach rift=@ud]                ::  factory reset
@@ -154,6 +171,7 @@
 ++  patience  ~s20  ::  probe unanswered this long: offline
 ++  recheck   ~m5   ::  don't re-probe a ship that answered this recently
 ++  max-out   50    ::  probes in flight at once; the rest wait their turn
+++  sweep-out  40   ::  the background sweep tops up to this many in flight
 ::  +backoff: how long to leave a ship that has missed .miss probes in a
 ::  row.  most silent ships are abandoned and stay that way.
 ::
@@ -234,7 +252,7 @@
     :~  [%sextant-hit |=(n=* !>(((soft hit) n)))]
     ==
 %-  agent:dbug
-=|  state-6
+=|  state-7
 =*  state  -
 ^-  agent:gall
 =<
@@ -245,7 +263,7 @@
 ::
 ++  on-init
   ^-  (quip card _this)
-  :_  this(public |, next `now.bowl)
+  :_  this(public |, next `now.bowl, sweep `~h6)
   :~  [%pass /eyre/connect %arvo %e %connect [~ /apps/sextant] dap.bowl]
       [%pass /tree %arvo %b %wait now.bowl]
   ==
@@ -255,7 +273,10 @@
   |=  old-vase=vase
   ^-  (quip card _this)
   =/  old  !<(versioned-state old-vase)
-  =/  new=state-6
+  =/  new=state-7
+    ?:  ?=(%7 -.old)  old(tree ~)
+    =;  s=state-6
+      [%7 public.s next.s ~ probes.s dirty.s share.s mine.s hits.s events.s watch.s `~h6]
     ?:  ?=(%6 -.old)  old(tree ~)
     =;  f=state-5  [%6 public.f next.f ~ probes.f dirty.f share.f mine.f hits.f ~ ~]
     ?:  ?=(%5 -.old)  old
@@ -309,6 +330,18 @@
         (probe-ships:hc ~[u.who] &)
       :_  this
       (weld cards (give-simple-payload:app:server eyre-id [[204 ~] ~]))
+    ::  POST /api/sweep/off, /api/sweep/~h6: background recheck interval
+    ::
+    ?:  ?&  ?=([%apps %sextant %api %sweep @ ~] site)
+            ?=(%'POST' method.request.req)
+            authenticated.req
+        ==
+      =*  a  i.t.t.t.t.site
+      =/  d=(unit @dr)  ?:(=('off' a) ~ (slaw %dr a))
+      ?:  &(!=('off' a) |(?=(~ d) (lth u.d ~m30)))
+        [(give-simple-payload:app:server eyre-id [[400 ~] ~]) this]
+      :_  this(sweep d)
+      (give-simple-payload:app:server eyre-id [[204 ~] ~])
     ::  POST /api/share/on, /api/share/off: gossip our installs, or not
     ::
     ?:  ?&  ?=([%apps %sextant %api %share ?(%on %off) ~] site)
@@ -423,6 +456,10 @@
     ::
     =^  watch-cards  probes  (probe-ships:hc (skim ~(tap in watch) due-watch:hc) &)
     =.  cards  (weld cards watch-cards)
+    ::  background sweep: peers not checked within .sweep, stalest first
+    ::
+    =^  sweep-cards  probes  sweep-stale:hc
+    =.  cards  (weld cards sweep-cards)
     ::  hear about azimuth events
     ::
     =?  cards  !(~(has by wex.bowl) [/azimuth our.bowl %azimuth])
@@ -568,6 +605,14 @@
             ==
         (give (json-response:gen:server (ping-json u.who)))
       (give (json-response:gen:server (ping-json u.who)))
+    ?:  ?=([%watch-test ~] t.site)
+      ::  a sample watch alert, to check Landscape shows them (owner, POST)
+      ::
+      ?.  authed  (give [[403 ~] ~])
+      ?:  get  (give [[405 ~] ~])
+      ?.  (running %hark)  (give [[409 ~] ~])
+      %+  weld  (notify our.bowl 'test alert from sextant: watch alerts will look like this')
+      (give [[204 ~] ~])
     ?:  ?=([%hi @ ~] t.site)
       ::  say hi, like |hi: one message, which also introduces a comet
       ::  to a ship that has never heard of it (owner only, POST)
@@ -681,6 +726,8 @@
         pals+b+(running %pals)
         vitals+b+(running %vitals)
         points+(numb ~(wyt by points:nas))
+        hark+b+(running %hark)
+        sweep+?~(sweep ~ (numb (div u.sweep ~s1)))
     ==
   ::  /api/ship/~sampel: one ship in detail
   ::
@@ -774,6 +821,11 @@
     =/  who  (slaw %p i.t.site)
     ?~  who  ~
     `(apps-json u.who)
+  ::  /api/desk/foo: one of our desks in detail (see +desk-json)
+  ::
+      [%desk @ ~]
+    ?.  ((sane %tas) i.t.site)  ~
+    `(desk-json i.t.site)
   ::  /api/pals: our pals graph, with status
   ::
       [%pals ~]
@@ -970,6 +1022,32 @@
   ?~  pals.ctx  gals
   (weld gals ~(tap in (~(uni in targets.u.pals.ctx) leeches.u.pals.ctx)))
 ::
+::  +sweep-stale: the background sweep.  peers not asked within .sweep,
+::  stalest first, topping up to +sweep-out in flight; it skips backoff
+::  (that's the point) but stays under +max-out with everything else
+::
+++  sweep-stale
+  ^-  (quip card (map ship probe))
+  ?~  sweep  [~ probes]
+  =/  out=@ud  (lent (skim ~(val by probes) |=(p=probe (in-flight `p))))
+  ?:  (gte out sweep-out)  [~ probes]
+  =/  =ctx  get-ctx
+  =/  cut  (sub now.bowl u.sweep)
+  =/  old=(list [w=ship at=@da])
+    %+  murn  ~(tap in (~(uni in ~(key by chums.ctx)) ~(key by peers.ctx)))
+    |=  w=ship
+    ^-  (unit [ship @da])
+    ?:  =(w our.bowl)  ~
+    =/  p  (~(get by probes) w)
+    =/  at=@da  ?~(p *@da sent.u.p)
+    ?.((lth at cut) ~ `[w at])
+  =/  pick=(list ship)
+    %+  turn
+      %+  scag  (sub sweep-out out)
+      (sort old |=([a=[ship @da] b=[ship @da]] (lth +.a +.b)))
+    head
+  (probe-many pick & &)
+::
 ::  +parse-ships: a json array of @p strings, deduped, at most 1.000
 ::
 ++  parse-ships
@@ -1056,6 +1134,7 @@
       version+s+(crip "{(scow %ud major.version.k)}.{(scow %ud minor.version.k)}.{(scow %ud patch.version.k)}")
       website+s+website.k
       license+s+license.k
+      hash+s+(scot %uv hash.t)
       installed+b+(~(has by have) d)
       launch+(launch-json have d)
   ==
@@ -1173,6 +1252,62 @@
       ?~(a ~ b+u.a)
   ==
 ::
+::  +desk-json: what one of our desks is.  where it syncs from, its
+::  revision and when that landed, its hash, the kelvins it runs on, the
+::  agents its desk.bill starts (and whether each is running), and how many files and bytes
+::  it holds (bytes of the stored noun, close to the file size)
+::
+++  desk-json
+  |=  d=desk
+  ^-  json
+  =/  pk  .^((map desk pike) %gx (bp %hood /kiln/pikes/kiln-pikes))
+  =/  p  (~(get by pk) d)
+  ?~  p  (pairs:enjs:format ~[here+b+|])
+  =/  dp=path  /(scot %p our.bowl)/[d]/(scot %da now.bowl)
+  =/  cas  .^(cass:clay %cw dp)
+  =/  fs   .^((list path) %ct dp)
+  =/  bytes=@ud
+    %+  roll  fs
+    |=  [f=path n=@ud]
+    =/  r  (mule |.(.^(* %cx (weld dp f))))
+    ?:  ?=(%| -.r)  n
+    (add n ?@(p.r (met 3 p.r) (met 3 (jam p.r))))
+  ::  the agents its desk.bill starts, and whether each is running
+  ::
+  =/  bill=(list dude:gall)
+    ?.  .^(? %cu (weld dp /desk/bill))  ~
+    .^((list dude:gall) %cx (weld dp /desk/bill))
+  =/  ag=(list [dude:gall ?])  (turn bill |=(a=dude:gall [a (running a)]))
+  ::  the kernel versions it says it runs on
+  ::
+  =/  kel=(list weft)
+    ?.  .^(? %cu (weld dp /sys/kelvin))  ~
+    ~(tap in (waft-to-wefts:clay .^(waft:clay %cx (weld dp /sys/kelvin))))
+  =,  enjs:format
+  %-  pairs
+  :~  here+b+&
+      desk+s+d
+      zest+s+zest.u.p
+      sync+?~(sync.u.p ~ (pairs ~[ship+s+(scot %p ship.u.sync.u.p) desk+s+desk.u.sync.u.p]))
+      hash+s+(scot %uv hash.u.p)
+      rev+(numb ud.cas)
+      updated+?:(=(*@da da.cas) ~ (time da.cas))
+      files+(numb (lent fs))
+      bytes+(numb bytes)
+      :-  %kelvins
+      :-  %a
+      %+  turn  (sort kel |=([a=weft b=weft] (gth num.a num.b)))
+      |=(w=weft s+(crip "{(trip lal.w)} {(scow %ud num.w)}"))
+      :-  %blocked
+      :-  %a
+      %+  turn  ~(tap in wic.u.p)
+      |=([l=@tas k=@ud] s+(crip "{(trip l)} {(scow %ud k)}"))
+      :-  %agents
+      :-  %a
+      %+  turn  ag
+      |=([a=@tas l=?] (pairs ~[name+s+a live+b+l]))
+  ==
+::
 ::  +have-map: desks that are installed and running (kiln zest %live),
 ::  each with the url its tile opens ('' if it has no ready tile).
 ::  an uninstalled desk stays in %cd, so that scry can't tell us this.
@@ -1238,8 +1373,8 @@
 ::  +sync-installs: stamp new installs and retract removed ones, as hits
 ::
 ++  sync-installs
-  |=  st=state-6
-  ^-  (quip card state-6)
+  |=  st=state-7
+  ^-  (quip card state-7)
   =/  now-have  my-installs
   =|  cards=(list card)
   =/  new  (skip ~(tap by now-have) |=([k=[ship desk] *] (~(has by mine.st) k)))
