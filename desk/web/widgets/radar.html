@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Radar</title>
+<link rel="stylesheet" href="/apps/vantage/widget.css">
+<style>
+  body { padding: 8px; }
+  canvas { display: block; width: 100%; max-width: 340px; aspect-ratio: 1; margin: 0 auto; touch-action: manipulation; cursor: pointer; }
+  #r { height: 16px; padding: 0 4px; white-space: nowrap; overflow: hidden; }
+  #r span:first-child { overflow: hidden; text-overflow: ellipsis; }
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="Your pals and watched ships around your own"></canvas>
+<div class="row" id="r"><span class="grow" id="who"></span><span id="n" class="dim"></span></div>
+<div id="err" class="bad"></div>
+<script src="/apps/vantage/widget.js"></script>
+<script src="/apps/sextant/widgets/common"></script>
+<script>
+  // you at the centre; galaxies, stars, planets, moons and comets on rings around
+  // you, spaced evenly in @p order. each ship lights up as the sweep passes it
+  const c = $('c'), g = c.getContext('2d'), TAU = Math.PI * 2, KINDS = ['galaxy', 'star', 'planet', 'moon', 'comet'];
+  let blips = [], rings = [], R = 0, sel = null, col = {}, last = 0;
+  const colours = () => { col = { acc: css('--acc-rgb'), ok: '80,250,123', bad: '255,85,85', none: '120,140,150' }; };
+  function place(ships) {
+    const rows = [];
+    for (const k of KINDS) { // a crowded ring becomes several
+      const of = ships.filter(s => s.kind === k), n = Math.ceil(of.length / 40);
+      for (let i = 0; i < n; i++) rows.push(of.filter((_, j) => j % n === i));
+    }
+    rings = rows.map((_, i) => (i + 1) / Math.max(rows.length, 1));
+    blips = rows.flatMap((row, i) => row.map((s, j) => { const a = (j + (i % 2) / 2) / row.length * TAU - Math.PI / 2 + i * .7; return { ...s, a: ((a % TAU) + TAU) % TAU, r: rings[i] }; }));
+  }
+  const at = b => [R + Math.cos(b.a) * b.r * (R - 9), R + Math.sin(b.a) * b.r * (R - 9)];
+  function size() { const d = devicePixelRatio || 1, w = c.clientWidth; if (!w) return false; if (R !== w / 2 || c.width !== Math.round(w * d)) { R = w / 2; c.width = c.height = Math.round(w * d); } g.setTransform(d, 0, 0, d, 0, 0); return true; }
+  function draw(t) {
+    if (!size()) return;
+    const sweep = calm ? null : (t / 6000 % 1) * TAU;
+    g.clearRect(0, 0, 2 * R, 2 * R);
+    g.lineWidth = 1;
+    for (const r of rings.length ? rings : [1]) { g.strokeStyle = `rgba(${col.acc},.16)`; g.beginPath(); g.arc(R, R, r * (R - 9), 0, TAU); g.stroke(); }
+    if (sweep !== null) {
+      const f = g.createConicGradient(sweep - 1.1, R, R);
+      f.addColorStop(0, `rgba(${col.acc},0)`); f.addColorStop(1.1 / TAU, `rgba(${col.acc},.26)`); f.addColorStop(1.1 / TAU + .001, `rgba(${col.acc},0)`);
+      g.fillStyle = f; g.beginPath(); g.arc(R, R, R - 9, 0, TAU); g.fill();
+    }
+    for (const b of blips) {
+      const [x, y] = at(b), k = b.status === 'live' ? col.ok : b.status === 'dead' ? col.bad : col.none;
+      const lit = sweep === null ? 1 : Math.max(.45, 1 - ((sweep - b.a + TAU) % TAU) / 3.4), s = blips.length > 90 ? 2 : 3;
+      if (lit > .75) { g.fillStyle = `rgba(${k},${(lit - .75) * .9})`; g.beginPath(); g.arc(x, y, s * 2.6, 0, TAU); g.fill(); }
+      g.fillStyle = `rgba(${k},${lit})`; g.beginPath(); g.arc(x, y, s, 0, TAU); g.fill();
+      if (b.watched) { g.strokeStyle = `rgba(${col.acc},.7)`; g.beginPath(); g.arc(x, y, s + 3, 0, TAU); g.stroke(); }
+      if (sel && b.ship === sel.ship) { g.strokeStyle = '#fff'; g.beginPath(); g.arc(x, y, s + 5, 0, TAU); g.stroke(); }
+    }
+    g.fillStyle = `rgb(${col.acc})`; g.beginPath(); g.arc(R, R, 3.5, 0, TAU); g.fill();
+  }
+  const loop = t => { requestAnimationFrame(loop); if (t - last < 45) return; last = t; draw(t); };
+  const near = e => { const q = c.getBoundingClientRect(), x = e.clientX - q.left, y = e.clientY - q.top; let best = null, d = e.pointerType === 'touch' || e.type === 'click' ? 22 : 12; for (const b of blips) { const [a, z] = at(b), m = Math.hypot(a - x, z - y); if (m < d) { d = m; best = b; } } return best; };
+  const show = b => { sel = b; $('who').textContent = b ? short(b.ship) + (b.status === 'live' ? '' : ' · ' + age(b.last)) : ''; if (calm) draw(0); };
+  let touch = false;
+  c.onpointerdown = e => { touch = e.pointerType === 'touch'; };
+  c.onpointermove = e => { if (e.pointerType !== 'touch') show(near(e)); };
+  c.onpointerleave = e => { if (e.pointerType !== 'touch') show(null); };
+  c.onclick = e => { const b = near(e); if (!b) return show(null); if (touch && !(sel && sel.ship === b.ship)) return show(b); openShip(b.ship); }; // touch: once for the name, again to open
+  vantage.on('theme', () => { colours(); draw(0); });
+  colours(); draw(0); if (!calm) requestAnimationFrame(loop); else new ResizeObserver(() => draw(0)).observe(c);
+  every(60, async () => {
+    const [w, p] = await Promise.all([api('/watch'), api('/pals')]);
+    place([...new Map([...(p || []), ...w].map(s => [s.ship, s])).values()]);
+    if (sel) show(blips.find(b => b.ship === sel.ship) || null);
+    $('n').textContent = blips.length ? blips.filter(b => b.status === 'live').length + '/' + blips.length : 'no pals yet';
+    if (calm) draw(0);
+  });
+</script>
+</body>
+</html>

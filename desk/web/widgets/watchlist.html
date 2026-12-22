@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Watchlist</title>
+<link rel="stylesheet" href="/apps/vantage/widget.css">
+<style>
+  body { padding: 6px 8px 8px; }
+  .s { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 4px; cursor: pointer; border-radius: 5px; touch-action: manipulation; }
+  .s:hover { background: rgba(var(--acc-rgb), .07); }
+  .s .g { width: 22px; height: 22px; flex: none; border-radius: 4px; overflow: hidden; display: grid; place-items: center; background: rgba(var(--acc-rgb), .12); padding: 0; }
+  .s .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .s i { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); flex: none; }
+  .s.live i { background: var(--ok); } .s.dead i { background: var(--bad); }
+  .s.dead .n, .s.dead .t { color: var(--bad); }
+  .s.wait i { animation: w .7s ease-in-out infinite alternate; }
+  @keyframes w { to { opacity: .15; } }
+  form { display: flex; gap: 6px; margin-top: 4px; }
+  input { flex: 1; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--text); font: inherit; outline: none; }
+  input:focus { border-color: var(--acc); } input::placeholder { color: var(--faint); }
+  @media (hover: none) { .s { height: 40px; } .s .g { width: 28px; height: 28px; } input { font-size: 16px; height: 36px; } }
+</style>
+</head>
+<body>
+<div id="l"></div>
+<form id="f"><input id="a" placeholder="~sampel-palnet" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Ship to watch"><button title="Watch" aria-label="Watch">+</button></form>
+<div id="err" class="bad"></div>
+<script src="/apps/vantage/widget.js"></script>
+<script src="/apps/sextant/widgets/common"></script>
+<script src="/apps/sextant/sigil"></script>
+<script>
+  // tap a ship to check it now; tap its sigil to open it on the map
+  const waiting = new Set(); let ships = [];
+  const rank = s => s.status === 'dead' ? 0 : s.status === 'live' ? 2 : 1;
+  function sigil(p) {
+    const b = el('span', 'g'); b.title = 'Open in Sextant';
+    const n = matchMedia('(hover: none)').matches ? 28 : 22;
+    try { b.innerHTML = urbitSigil({ point: p, size: n, foreground: '#fff', background: 'transparent', space: 'default' }); } // p is a ship name from our own agent
+    catch { b.textContent = p[1]; }
+    b.onclick = e => { e.stopPropagation(); openShip(p); };
+    return b;
+  }
+  function draw() {
+    // silent ones first, the most recently lost at the top
+    ships.sort((a, b) => rank(a) - rank(b) || (rank(a) ? 0 : (b.last || 0) - (a.last || 0)));
+    $('l').replaceChildren(...ships.map(s => {
+      const r = el('div', `s ${s.status || ''}${waiting.has(s.ship) ? ' wait' : ''}`);
+      r.title = s.status === 'dead' ? 'last answered ' + (s.last ? new Date(s.last).toLocaleString() : 'never') : s.checked ? 'checked ' + new Date(s.checked).toLocaleString() : 'not checked yet';
+      r.append(sigil(s.ship), el('span', 'n', short(s.ship)), el('span', 't dim', age(s.status === 'dead' ? s.last : s.checked)), el('i'));
+      r.onclick = () => check(s.ship);
+      return r;
+    }));
+  }
+  async function load() { ships = await api('/watch'); draw(); }
+  const go = every(60, load);
+  async function check(p) {
+    if (waiting.has(p)) return;
+    waiting.add(p); draw();
+    try {
+      await api('/recheck', [p]);
+      for (let i = 0; i < 12; i++) { await new Promise(r => setTimeout(r, 2000)); const v = (await api('/status', [p]))[p]; if (!v || !v[2]) break; }
+    } catch { }
+    waiting.delete(p); go();
+  }
+  $('f').onsubmit = async e => {
+    e.preventDefault();
+    const p = '~' + $('a').value.trim().toLowerCase().replace(/^~/, '');
+    if (!/^~[a-z]{3}([a-z]{3})?(-+[a-z]{6})*$/.test(p)) { $('err').textContent = 'not a ship'; return; }
+    try { await api('/watch/' + p, undefined, 'POST'); $('a').value = ''; await load(); $('err').textContent = ''; check(p); } catch (x) { $('err').textContent = x.message; }
+  };
+</script>
+</body>
+</html>

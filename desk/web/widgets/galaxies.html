@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Galaxies</title>
+<link rel="stylesheet" href="/apps/vantage/widget.css">
+<style>
+  #g { display: grid; grid-template-columns: repeat(16, 1fr); gap: 2px; margin-top: 8px; max-width: 420px; cursor: pointer; touch-action: manipulation; }
+  #g i { aspect-ratio: 1; border-radius: 2px; background: rgba(var(--acc-rgb), .1); }
+  #g .live { background: var(--ok); opacity: .75; } #g .dead { background: var(--bad); opacity: .22; } #g .lost { background: var(--bad); opacity: 1; }
+  #g .cold { background: none; box-shadow: inset 0 0 0 1px var(--line); }
+  #g .pal { box-shadow: 0 0 0 1px var(--acc); }
+  #g .sel, #g i:hover { outline: 1px solid #fff; opacity: 1; }
+  #g .new { animation: f 1.2s 4 alternate; }
+  @keyframes f { to { filter: brightness(2.2); transform: scale(1.35); } }
+  #who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+</style>
+</head>
+<body>
+<div class="row"><span class="big" id="n">–</span><span class="dim" id="of"></span><span class="grow" id="who"></span></div>
+<div id="g"></div>
+<div id="err" class="bad"></div>
+<script src="/apps/vantage/widget.js"></script>
+<script src="/apps/sextant/widgets/common"></script>
+<script>
+  // all 256 galaxies in number order, ~zod at the top left. bright red: went
+  // silent within a day; dim red: has been for longer, or never answered us
+  let rows = [], was = null, sel = -1, touch = false;
+  const cells = Array.from({ length: 256 }, () => el('i')); $('g').append(...cells);
+  const name = i => { const r = rows[i]; if (!r) return ''; return r[0] + ' · ' + (r[2] < 1 ? 'never booted' : r[1] === 1 ? 'up' : r[1] === 2 ? 'silent ' + age(r[4]) : 'not checked'); };
+  const show = i => { if (cells[sel]) cells[sel].classList.remove('sel'); sel = i; if (cells[i]) cells[i].classList.add('sel'); $('who').textContent = name(i); $('who').className = 'grow ' + (rows[i] && rows[i][2] > 0 && rows[i][1] === 2 ? 'bad' : 'dim'); };
+  const idx = e => cells.indexOf(e.target);
+  $('g').onpointerdown = e => { touch = e.pointerType === 'touch'; };
+  $('g').onpointermove = e => { if (e.pointerType !== 'touch' && idx(e) !== sel) show(idx(e)); };
+  $('g').onpointerleave = e => { if (e.pointerType !== 'touch') show(-1); };
+  $('g').onclick = e => { const i = idx(e); if (i < 0 || !rows[i]) return; if (touch && i !== sel) return show(i); openShip(rows[i][0]); }; // touch: once for the name, again to open
+  every(60, async () => {
+    rows = await api('/galaxies');
+    rows.forEach((r, i) => {
+      cells[i].className = (r[2] < 1 ? 'cold' : r[1] === 1 ? 'live' : r[1] === 2 ? (Date.now() - (r[4] || 0) < 864e5 ? 'lost' : 'dead') : '') + (r[3] ? ' pal' : '') + (was && was[i] && r[1] && was[i] !== r[1] ? ' new' : '');
+    });
+    was = rows.map(r => r[1]);
+    const up = rows.filter(r => r[2] > 0), n = up.filter(r => r[1] === 1).length;
+    $('n').textContent = n; $('of').textContent = '/ ' + up.length;
+    show(sel);
+  });
+</script>
+</body>
+</html>

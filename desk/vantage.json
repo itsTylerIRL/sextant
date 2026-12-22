@@ -1,0 +1,8 @@
+{
+  "widgets": [
+    { "id": "radar", "title": "Radar", "url": "/apps/sextant/widgets/radar", "width": 260, "height": 260 },
+    { "id": "watchlist", "title": "Watchlist", "url": "/apps/sextant/widgets/watchlist", "width": 260, "height": 120 },
+    { "id": "galaxies", "title": "Galaxies", "url": "/apps/sextant/widgets/galaxies", "width": 280, "height": 300 },
+    { "id": "azimuth", "title": "Azimuth", "url": "/apps/sextant/widgets/azimuth", "width": 320, "height": 240 }
+  ]
+}

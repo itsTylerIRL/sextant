@@ -95,6 +95,15 @@ Click **◎** next to any address, or search for an `0x…` address, to see ever
 
 ![the points one address controls](docs/screenshots/v1.1/owner.png)
 
+### Widgets for Vantage
+
+If you run [%vantage](https://github.com/itsTylerIRL/vantage), Sextant adds four widgets to its **Add widget** menu:
+
+- **Radar:** your pals and watched ships on rings around you (galaxies inside, then stars, planets, moons), lit up as the sweep passes. Watched ships are circled.
+- **Watchlist:** watched ships, silent ones first. Click one to check it now, click its sigil to open it, or type a name to watch another.
+- **Galaxies:** all 256 in number order, `~zod` first. Green answers, bright red went silent within a day, dim red has been silent longer.
+- **Azimuth:** the latest events, for everyone or only your pals and watched ships.
+
 ### Finding ships
 
 - **Search** suggests galaxies, stars, loaded planets, your pals and your peers as you type, and accepts Ethereum addresses.
@@ -138,7 +147,7 @@ Everything comes from your own ship. Sextant doesn't call any outside services.
 | `%hark` | notifications for watched ships |
 | `%vitals` | full connection diagnoses |
 
-The agent caches the full sponsorship tree (256 galaxies and every sponsored star, about 1.7 MB) and rebuilds it within a minute of anything changing, so the map opens instantly. A star's planets come from a separate request when you zoom in.
+The agent keeps the full sponsorship tree (256 galaxies and every sponsored star, about 2 MB) ready to send, so the map opens instantly. Drawing all of it takes seconds of work, so it's done a few galaxies at a time, about 50 ms each with gaps between, and your ship can handle everything else meanwhile. After that only the galaxies an Azimuth event touches are redrawn, plus the whole chart once a day. Live statuses are laid over it when the page asks. A star's planets come from a separate request when you zoom in.
 
 **Layout.** Every level uses the same Archimedean spiral, r = bθ, with points at equal arc length. The gap between turns is a fixed multiple of the gap between neighbours, solved so that N points exactly fill the disc, so every ship sits the same distance from its neighbours along its arm and from the arms beside it. Each ship's children live in a disc just under half that spacing, so discs never overlap.
 
@@ -149,10 +158,11 @@ All routes are under `/apps/sextant/api` and return JSON. Owner-only routes need
 | Route | What |
 |---|---|
 | `GET /me` | host ship, what's installed, point count |
-| `GET /tree` | every galaxy and every sponsored star as compact rows (cached) |
+| `GET /tree` | every galaxy (`g`) and every sponsored star (`s`) as compact rows, and `p`: `{ship: [status, pals]}` for those checked or in your pals; 503 with `{"charted": n}` while it's first drawn |
+| `GET /galaxies` | all 256 galaxies: `[name, status, life, pals, last answered]` |
 | `GET /ship/~p` | one point in detail: sponsor, chain, keys, proxies, pal receipt |
 | `GET /residents/~p` | ships `~p` sponsors, plus pending escape requests |
-| `GET /pals`, `GET /peers` | your pals; every ship (and moon) your ship has talked to, with when each was last checked |
+| `GET /pals`, `GET /peers` | your pals; every ship (and moon) your ship has talked to, with when each was last checked. `GET /peers/0`, `/peers/1`… give 300 at a time, which is easier on the ship |
 | `POST /status` | `["~zod", …]` → `{ship: [status, last, waiting]}`; the owner's reads also probe ships that are due |
 | `POST /recheck` | `["~zod", …]`: probe these now, even if checked lately or backing off, but at most 50 out at once; answers the ships it sent (owner) |
 | `POST /trace/~p`, `GET /trace/~p` | probe every hop between you and `~p` (owner); the hops with status, round trip and address kind |
@@ -166,7 +176,7 @@ All routes are under `/apps/sextant/api` and return JSON. Owner-only routes need
 | `POST /sweep/off`, `POST /sweep/~h6` | how often the background recheck covers every peer (owner; at least `~m30`) |
 | `POST /watch-test` | send yourself a sample watch alert in Landscape (owner) |
 | `POST /share/on`, `/share/off` | share your app installs with pals, or not (owner) |
-| `GET /events` | recent Azimuth events, newest first |
+| `GET /events` | recent Azimuth events, newest first; `/events/recent` is the last 40, `/events/mine` the last 40 about you, your pals and watched ships |
 | `GET /owner/0x…` | every point an address owns or is a proxy for |
 | `GET /watch`, `POST /watch/~p`, `DELETE /watch/~p` | watched ships; watch or unwatch (owner) |
 | `GET /ping/~p`, `POST /ping/~p` | latest `%vitals` result; start a check (owner) |

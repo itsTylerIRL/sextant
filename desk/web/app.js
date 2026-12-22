@@ -18,10 +18,34 @@ let myChain = new Set();
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 async function get(path) {
+  if (path === '/tree') return getTree();
+  if (path === '/peers') { // in pages, so the ship never stops for long
+    const all = [];
+    for (let i = 0; ; i++) { const ps = await get('/peers/' + i); if (!ps.length) return all; all.push(...ps); }
+  }
   const r = await fetch(API + path, { credentials: 'include' });
   if (r.status === 403) { location.href = '/~/login?redirect=' + encodeURIComponent(location.pathname + location.hash); throw new Error('login'); }
   if (!r.ok) throw new Error(r.status + ' ' + path);
   return r.json();
+}
+// the chart, with what we know now (p: ship -> [status, pals]) laid over it.
+// just after installing, the ship is still drawing it: wait, and say so
+async function getTree() {
+  for (;;) {
+    const r = await fetch(API + '/tree', { credentials: 'include' });
+    if (r.status === 503) {
+      const j = await r.json().catch(() => ({}));
+      if (!T) overlay(`charting the network, ${Math.round((j.charted || 0) / 2.56)}%…`);
+      await new Promise((ok) => setTimeout(ok, 1500));
+      continue;
+    }
+    if (r.status === 403) { location.href = '/~/login?redirect=' + encodeURIComponent(location.pathname + location.hash); throw new Error('login'); }
+    if (!r.ok) throw new Error(r.status + ' /tree');
+    const raw = await r.json();
+    for (const x of raw.g) { const v = raw.p[x[0]]; if (v) { x[1] = v[0]; x[3] = v[1]; } }
+    for (const x of raw.s) { const v = raw.p[x[0]]; if (v) { x[3] = v[0]; x[5] = v[1]; } }
+    return raw;
+  }
 }
 const cache = new Map();
 async function cget(path, ttl = 60000) {

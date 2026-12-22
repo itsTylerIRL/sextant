@@ -24,7 +24,7 @@
 /-  vitals, docket
 /+  default-agent, dbug, server, gossip
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8)
 +$  state-0  [%0 public=?]
 ::  tree: cached /api/tree body, rebuilt by a behn timer; not persisted
 ::  next: when that timer fires, so a reload can cancel it
@@ -121,6 +121,31 @@
       watch=(set ship)
       sweep=(unit @dr)
   ==
+::  chart: the sponsorship tree, one piece per galaxy, ready to send.  it
+::  takes seconds to build in full, so it's built a few galaxies per event
+::  and only redone where azimuth changed; statuses are laid over it when
+::  it's asked for
+::  todo: galaxies whose piece needs (re)building
+::  full: when the whole chart was last queued
+::
++$  state-8
+  $:  %8
+      public=?
+      next=(unit @da)
+      probes=(map ship probe)
+      share=?
+      mine=(map [ship desk] [at=@da id=@uv])
+      hits=(map [ship desk] app-hits)
+      events=(list event)
+      watch=(set ship)
+      sweep=(unit @dr)
+      chart=(map @ud piece)
+      todo=(list @ud)
+      full=@da
+  ==
+::  g: the galaxy's row; s: its stars' rows, comma-separated
+::
++$  piece  [g=@t s=@t stars=(set ship)]
 +$  event  [at=@da who=ship what=ev]
 +$  ev
   $%  [%breach rift=@ud]                ::  factory reset
@@ -131,6 +156,12 @@
       [%layer2 ~]                       ::  moved to layer 2
   ==
 ++  max-events  500
+++  all-galaxies  (gulf 0 255)
+::  +chart-batch-size: stars per event (about 30ms of work), and the gap
+::  between events, which lets ames and everyone else have a turn
+::
+++  chart-batch-size  256
+++  chart-gap  (div ~s1 10)
 ::  mirror of the %point arm of diff:naive (lib/naive.hoon on %base)
 +$  point-diff
   $:  %point  ship=@p
@@ -252,7 +283,7 @@
     :~  [%sextant-hit |=(n=* !>(((soft hit) n)))]
     ==
 %-  agent:dbug
-=|  state-7
+=|  state-8
 =*  state  -
 ^-  agent:gall
 =<
@@ -263,18 +294,23 @@
 ::
 ++  on-init
   ^-  (quip card _this)
-  :_  this(public |, next `now.bowl, sweep `~h6)
+  :_  this(public |, next `now.bowl, sweep `~h6, todo all-galaxies, full now.bowl)
   :~  [%pass /eyre/connect %arvo %e %connect [~ /apps/sextant] dap.bowl]
       [%pass /tree %arvo %b %wait now.bowl]
   ==
 ::
-++  on-save  !>(state(tree ~))
+++  on-save  !>(state)
 ++  on-load
   |=  old-vase=vase
   ^-  (quip card _this)
   =/  old  !<(versioned-state old-vase)
-  =/  new=state-7
-    ?:  ?=(%7 -.old)  old(tree ~)
+  =/  new=state-8
+    ?:  ?=(%8 -.old)  old
+    =;  v=state-7
+      :*  %8  public.v  next.v  probes.v  share.v  mine.v  hits.v
+          events.v  watch.v  sweep.v  ~  ~  *@da
+      ==
+    ?:  ?=(%7 -.old)  old
     =;  s=state-6
       [%7 public.s next.s ~ probes.s dirty.s share.s mine.s hits.s events.s watch.s `~h6]
     ?:  ?=(%6 -.old)  old(tree ~)
@@ -291,9 +327,10 @@
       %3  [%4 public.old next.old ~ (~(run by probes.old) probe-3-to-4:hc) |]
       %4  old(tree ~)
     ==
-  ::  replace any pending timer with one that rebuilds the cache now
+  ::  replace any pending timer with one that fires now, and go over the
+  ::  whole chart again (the old one is served meanwhile)
   ::
-  :_  this(state new(next `now.bowl))
+  :_  this(state new(next `now.bowl, todo all-galaxies, full now.bowl))
   %+  weld
     ^-  (list card)
     ?~(next.new ~ [%pass /tree %arvo %b %rest u.next.new]~)
@@ -411,15 +448,19 @@
       %+  weld  cards
       %+  give-simple-payload:app:server  eyre-id
       (json-response:gen:server (statuses:hc who authenticated.req))
-    ::  /api/tree is expensive: serve the cached body when we have one
+    ::  /api/tree: the chart, or how far along it is if it's still being
+    ::  drawn for the first time
     ::
-    ?:  ?&  ?=(^ tree)
-            |(authenticated.req public)
+    ?:  ?&  |(authenticated.req public)
             =(~['apps' 'sextant' 'api' 'tree'] site)
         ==
       :_  this
       %+  give-simple-payload:app:server  eyre-id
-      [[200 ~[['content-type' 'application/json'] ['cache-control' 'no-cache']]] tree]
+      =/  hed  ~[['content-type' 'application/json'] ['cache-control' 'no-cache']]
+      =/  n  ~(wyt by chart)
+      ?:  (lth n 256)
+        [[503 hed] `(as-octs:mimes:html (rap 3 '{"charted":' (crip (a-co:co n)) '}' ~))]
+      [[200 hed] `tree-octs:hc]
     [(handle-http:hc eyre-id req) this]
   ==
 ::
@@ -464,16 +505,29 @@
     ::
     =?  cards  !(~(has by wex.bowl) [/azimuth our.bowl %azimuth])
       [[%pass /azimuth %agent [our.bowl %azimuth] %watch /event] cards]
-    :-  [[%pass /tree %arvo %b %wait nex] cards]
-    ?.  |(dirty ?=(~ tree))  this(next `nex)
-    this(next `nex, tree `tree-octs:hc, dirty |)
+    ::  redraw what azimuth changed; and once a day all of it, in case we
+    ::  missed something
+    ::
+    =/  again=?  (gth now.bowl (add full ~d1))
+    =?  todo  again  all-galaxies
+    =?  full  again  now.bowl
+    =?  cards  ?=(^ todo)
+      [[%pass /chart %arvo %b %wait now.bowl] cards]
+    [[[%pass /tree %arvo %b %wait nex] cards] this(next `nex)]
+  ::  draw a few galaxies, then let everyone else have a turn
+  ::
+  ?:  ?=([%chart ~] wire)
+    =^  left  chart  chart-batch:hc
+    :_  this(todo left)
+    ?~  left  ~
+    [%pass /chart %arvo %b %wait (add now.bowl chart-gap)]~
   ::  a probe answered
   ::
   ?:  ?=([%probe @ *] wire)
     =/  who  (slaw %p i.t.wire)
     ?.  &(?=(^ who) ?=([%ames %sage *] sign-arvo))  `this
     =/  p=probe  (~(gut by probes) u.who [now.bowl *@da ~ 0])
-    :_  this(probes (~(put by probes) u.who p(got now.bowl, ok `&, miss 0)), dirty &)
+    :_  this(probes (~(put by probes) u.who p(got now.bowl, ok `&, miss 0)))
     ?.  &((~(has in watch) u.who) =(`| ok.p))  ~
     (notify:hc u.who 'is answering again')
   ::  a probe's time is up: cancel it if it's still out
@@ -484,7 +538,7 @@
     ?.  &(?=(^ who) ?=(^ at))  `this
     =/  p  (~(get by probes) u.who)
     ?.  &(?=(^ p) =(sent.u.p u.at) (lth got.u.p sent.u.p))  `this
-    :_  this(probes (~(put by probes) u.who u.p(ok `|, miss +(miss.u.p))), dirty &)
+    :_  this(probes (~(put by probes) u.who u.p(ok `|, miss +(miss.u.p))))
     :-  [%pass /probe/(scot %p u.who)/(scot %da u.at) %arvo %a %yawn u.who (probe-path u.at)]
     ?.  &((~(has in watch) u.who) =(`& ok.u.p))  ~
     (notify:hc u.who 'stopped answering')
@@ -510,7 +564,7 @@
     =/  who  (slaw %p i.t.wire)
     ?.  &(?=(^ who) ?=(%poke-ack -.sign))  `this
     =/  p=probe  (~(gut by probes) u.who [now.bowl *@da ~ 0])
-    `this(probes (~(put by probes) u.who p(got now.bowl, ok `&, miss 0)), dirty &)
+    `this(probes (~(put by probes) u.who p(got now.bowl, ok `&, miss 0)))
   ::  azimuth: one diff per fact; the first fact is the whole state
   ::
   ?:  ?=([%azimuth ~] wire)
@@ -529,7 +583,7 @@
       =/  ev=event  [now.bowl ship.u.d u.e]
       :_  %=  this
             events  (scag max-events `(list event)`[ev events])
-            dirty   |(dirty ?=(%sponsor -.u.e))
+            todo    (weld todo (skip (touched:hc ship.u.d u.e) |=(g=@ud ?=(^ (find ~[g] todo)))))
           ==
       ?.  (~(has in watch) ship.u.d)  ~
       (notify:hc ship.u.d (describe:hc u.e))
@@ -590,6 +644,13 @@
   ::
       [%icon ~]
     (give (respond 'image/png' (file /web/icon/png)))
+  ::  widgets for %vantage (see /vantage/json)
+  ::
+      [%widgets ?(%radar %watchlist %galaxies %azimuth) ~]
+    (give (respond 'text/html' (file /web/widgets/[i.t.site]/html)))
+  ::
+      [%widgets %common ~]
+    (give (respond 'text/javascript' (file /web/widgets/common/js)))
   ::
       [%api *]
     ?:  ?=([%ping @ ~] t.site)
@@ -694,9 +755,121 @@
     (give (json-response:gen:server u.res))
   ==
 ::
+::  +chart-batch: draw galaxies off .todo until we've done about
+::  +chart-batch-size stars; what's left, and the chart
+::
+++  chart-batch
+  ^-  [(list @ud) (map @ud piece)]
+  =/  pos  points:nas
+  =/  sp   spo
+  =/  ch   chart
+  =/  td   todo
+  =|  n=@ud
+  |-
+  ?:  |(?=(~ td) (gte n chart-batch-size))  [td ch]
+  =/  c=piece  (chart-galaxy i.td pos sp)
+  $(td t.td, ch (~(put by ch) i.td c), n (add +(n) ~(wyt in stars.c)))
+::
+::  +chart-galaxy: a galaxy and every star it sponsors now, as rows of
+::  /api/tree.  status and pals (always 0 here) are laid over at the end
+::
+++  chart-galaxy
+  |=  [g=@ud pos=points sp=sponsors]
+  ^-  piece
+  =,  enjs:format
+  =/  kids
+    |=(k=@p ~(tap in residents:(~(gut by sp) k [residents=~ requests=~])))
+  =/  ks=(list @p)  (sort (kids `@p`g) lth)
+  =/  ss=(list @p)  (skim ks |=(k=@p ?=(%king (clan:title k))))
+  =/  np=@ud  (lent (skim ks |=(k=@p ?=(%duke (clan:title k)))))
+  =/  life
+    |=(pin=(unit point) `json`?~(pin n+'-1' (numb life.keys.net.u.pin)))
+  =/  row
+    |=  k=@p
+    ^-  json
+    =/  pin  (get-point pos k)
+    :-  %a
+    :~  s+(scot %p k)  (numb g)  (numb (index k))  (numb 0)  (life pin)  (numb 0)
+        (numb (lent (kids k)))
+        ?~(pin ~ ?~(escape.net.u.pin ~ s+(scot %p u.escape.net.u.pin)))
+    ==
+  =/  gal=json
+    :-  %a
+    :~  s+(scot %p `@p`g)  (numb 0)  (life (get-point pos `@p`g))  (numb 0)
+        (numb (lent ss))  (numb np)
+    ==
+  =/  all=@t  (en:json:html a+(turn ss row))
+  [(en:json:html gal) (cut 3 [1 (sub (met 3 all) 2)] all) (silt ss)]
+::
+::  +touched: galaxies to redraw after an azimuth event about .who: the
+::  one it's under now, the one it was drawn under, and its parent's
+::
+++  touched
+  |=  [who=ship e=ev]
+  ^-  (list @ud)
+  ?.  ?=(?(%sponsor %escape %keys) -.e)  ~
+  =/  pos  points:nas
+  =/  top
+    |=  k=ship
+    ^-  (list @ud)
+    =/  g  (rear (chain pos k))
+    ?.(?=(%czar (clan:title g)) ~ ~[`@ud`g])
+  =/  was=(list @ud)
+    %+  murn  ~(tap by chart)
+    |=([g=@ud c=piece] ?.((~(has in stars.c) who) ~ `g))
+  ~(tap in (silt :(weld (top who) (top (^sein:title who)) was)))
+::
+::  +tree-octs: the body of /api/tree.  g and s come from the chart; p
+::  is what we know now: {"~zod": [st, rel], ...} for the galaxies and
+::  stars we've probed or have as pals.
+::  st: 0 unknown, 1 live, 2 dead.  rel: 1 we added them, 2 they added us
+::
 ++  tree-octs
   ^-  octs
-  (as-octs:mimes:html (en:json:html (need (api ~['tree']))))
+  =/  =ctx  get-ctx
+  =/  big  |=(k=ship (lth k 0x1.0000))
+  =/  who=(set ship)
+    =/  ps=(set ship)
+      ?~  pals.ctx  ~
+      (~(uni in targets.u.pals.ctx) leeches.u.pals.ctx)
+    (~(put in (~(uni in ps) ~(key by probes))) our.bowl)
+  =/  now=json
+    :-  %o
+    %-  malt
+    %+  turn  (skim ~(tap in who) big)
+    |=(k=ship [(scot %p k) a+~[(numb:enjs:format (st k ctx)) (numb:enjs:format (rel k ctx))]])
+  =/  ps=(list piece)  (turn all-galaxies |=(g=@ud (~(got by chart) g)))
+  =/  commas
+    |=  l=(list @t)
+    ^-  (list @t)
+    ?~  l  ~
+    ?~  t.l  l
+    [i.l ',' $(l t.l)]
+  %-  as-octs:mimes:html
+  %+  rap  3
+  ;:  weld
+    `(list @t)`~['{"g":[']
+    (commas (turn ps |=(c=piece g.c)))
+    `(list @t)`~['],"s":[']
+    (commas (murn ps |=(c=piece ?:(=('' s.c) ~ `s.c))))
+    `(list @t)`~['],"p":' (en:json:html now) '}']
+  ==
+::
+++  st
+  |=  [who=ship =ctx]
+  ^-  @ud
+  ?:  =(who our.bowl)  1
+  ?.  (~(has by probes) who)  0
+  =/  q  (status who ctx)
+  ?~  q  0
+  ?-(kind.u.q %live 1, %dead 2, %unborn 0, %stale 0)
+::
+++  rel
+  |=  [who=ship =ctx]
+  ^-  @ud
+  ?~  pals.ctx  0
+  %+  add  ?:((~(has in targets.u.pals.ctx) who) 1 0)
+  ?:((~(has in leeches.u.pals.ctx) who) 2 0)
 ::
 ++  file
   |=  =path
@@ -754,37 +927,24 @@
         %+  turn  (sort ~(tap in requests.rez) lth)
         |=(k=@p (ship-json k (get-point pos k) ctx))
     ==
-  ::  /api/tree: the live sponsorship tree from galaxies down to stars,
-  ::  compact.  g: one row per galaxy, [name st life rel stars planets]
-  ::  where stars/planets count the ships it currently sponsors.
-  ::  s: every sponsored star, [name galaxy idx st life rel planets],
-  ::  grouped by sponsoring galaxy and sorted by star number.
-  ::  st: 0 never contacted, 1 live, 2 dead, 3 pending, 4 stale.
-  ::  life: -1 not on azimuth.  rel: 1 we added them, 2 they added us.
+  ::  /api/galaxies: all 256, compact: [name st life rel last], see
+  ::  +tree-octs; last is when it last answered
   ::
-      [%tree ~]
+      [%galaxies ~]
     =/  pos  points:nas
-    =/  sp   spo
-    =/  gal=(list @p)  (turn (gulf 0 255) |=(a=@ `@p`a))
-    =|  gals=(list json)
-    =|  stars=(list json)
-    |-
-    ?~  gal
-      `(pairs ~[g+a+(flop gals) s+a+(flop stars)])
-    =/  g=@p  i.gal
-    =/  ks=(list @p)
-      (sort ~(tap in residents:(~(gut by sp) g [residents=~ requests=~])) lth)
-    =/  ss=(list @p)  (skim ks |=(k=@p ?=(%king (clan:title k))))
-    =/  np=@ud  (lent (skim ks |=(k=@p ?=(%duke (clan:title k)))))
-    =/  rows=(list json)
-      %+  turn  ss
-      |=  k=@p
-      =/  n=@ud  ~(wyt in residents:(~(gut by sp) k [residents=~ requests=~]))
-      (tiny k pos ctx `[`@ud`g n] 0 0)
-    %=  $
-      gal    t.gal
-      gals   [(tiny g pos ctx ~ (lent ss) np) gals]
-      stars  (weld (flop rows) stars)
+    :-  ~
+    :-  %a
+    %+  turn  all-galaxies
+    |=  g=@ud
+    ^-  json
+    =/  pin  (get-point pos `@p`g)
+    =/  p    (~(get by probes) `@p`g)
+    :-  %a
+    :~  s+(scot %p `@p`g)
+        (numb (st `@p`g ctx))
+        ?~(pin n+'-1' (numb life.keys.net.u.pin))
+        (numb (rel `@p`g ctx))
+        ?~(p ~ ?:(=(*@da got.u.p) ~ (time got.u.p)))
     ==
   ::  /api/trace/~sampel: the hops between us and them, with how each
   ::  answered (see +trace-json)
@@ -796,7 +956,24 @@
   ::  /api/events: azimuth events, newest first
   ::
       [%events ~]
-    `events-json
+    `(events-json events)
+  ::  the last 40; or the last 40 about us, our pals and watched ships
+  ::
+      [%events %recent ~]
+    `(events-json (scag 40 events))
+      [%events %mine ~]
+    =/  us=(set @p)
+      =/  w  (~(put in watch) our.bowl)
+      ?~  pals.ctx  w
+      (~(uni in (~(uni in w) targets.u.pals.ctx)) leeches.u.pals.ctx)
+    =/  about
+      |=  e=event
+      ?|  (~(has in us) who.e)
+          ?&  ?=(?(%sponsor %escape) -.what.e)
+              ?=(^ to.what.e)
+              (~(has in us) u.to.what.e)
+      ==  ==
+    `(events-json (scag 40 (skim events about)))
   ::  /api/watch: the ships we watch, with status
   ::
       [%watch ~]
@@ -839,16 +1016,29 @@
   ::  /api/peers: every ship our ship knows on the network
   ::
       [%peers ~]
-    =/  pos  points:nas
-    =/  all=(list @p)
-      %+  sort
-        ~(tap in (~(uni in ~(key by chums.ctx)) ~(key by peers.ctx)))
-      lth
-    :-  ~
-    :-  %a
-    %+  turn  all
-    |=(k=@p (ship-json k (get-point pos k) ctx))
+    `(peers-json ctx 0 1.000.000)
+  ::  the same in pages of 300, so reading them all doesn't hold the ship
+  ::  up for a second or more; past the end is []
+  ::
+      [%peers @ ~]
+    =/  n  (rush i.t.site dem)
+    ?~  n  ~
+    `(peers-json ctx (mul 300 u.n) 300)
   ==
+::
+::  +peers-json: .len of the peers our ship knows, from .from
+::
+++  peers-json
+  |=  [=ctx from=@ud len=@ud]
+  ^-  json
+  =/  pos  points:nas
+  =/  all=(list @p)
+    %+  sort
+      ~(tap in (~(uni in ~(key by chums.ctx)) ~(key by peers.ctx)))
+    lth
+  :-  %a
+  %+  turn  (scag len (slag from all))
+  |=(k=@p (ship-json k (get-point pos k) ctx))
 ::
 ::  data access
 ::
@@ -1164,33 +1354,6 @@
       hits+(hits-json have)
   ==
 ::
-::  +tiny: compact row for /api/tree
-::
-++  tiny
-  |=  [who=ship pos=points =ctx up=(unit [g=@ud n=@ud]) ns=@ud np=@ud]
-  ^-  json
-  =,  enjs:format
-  =/  pin  (get-point pos who)
-  =/  q  (status who ctx)
-  =/  st=@ud
-    ?~  q  0
-    ?-  kind.u.q
-      %live    1
-      %dead    2
-      %unborn  3
-      %stale   4
-    ==
-  =/  life=json  ?~(pin (numb 0) (numb life.keys.net.u.pin))
-  =/  rel=@ud
-    ?~  pals.ctx  0
-    %+  add  ?:((~(has in targets.u.pals.ctx) who) 1 0)
-    ?:((~(has in leeches.u.pals.ctx) who) 2 0)
-  =/  nm=json  s+(scot %p who)
-  ?~  up
-    a+~[nm (numb st) ?~(pin n+'-1' life) (numb rel) (numb ns) (numb np)]
-  =/  esc=json  ?~(pin ~ ?~(escape.net.u.pin ~ s+(scot %p u.escape.net.u.pin)))
-  a+~[nm (numb g.u.up) (numb (index who)) (numb st) ?~(pin n+'-1' life) (numb rel) (numb n.u.up) esc]
-::
 ::  +index: slot number within the parent (byte/halfword/word above it)
 ::
 ++  index
@@ -1373,8 +1536,8 @@
 ::  +sync-installs: stamp new installs and retract removed ones, as hits
 ::
 ++  sync-installs
-  |=  st=state-7
-  ^-  (quip card state-7)
+  |=  st=state-8
+  ^-  (quip card state-8)
   =/  now-have  my-installs
   =|  cards=(list card)
   =/  new  (skip ~(tap by now-have) |=([k=[ship desk] *] (~(has by mine.st) k)))
@@ -1514,9 +1677,10 @@
   (lth sent.u.p (sub now.bowl recheck))
 ::
 ++  events-json
+  |=  es=(list event)
   ^-  json
   :-  %a
-  %+  turn  events
+  %+  turn  es
   |=  e=event
   =,  enjs:format
   %-  pairs
