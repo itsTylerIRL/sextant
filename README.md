@@ -97,7 +97,7 @@ Click **◎** next to any address, or search for an `0x…` address, to see ever
 
 ### Widgets for Vantage
 
-If you run [%vantage](https://github.com/itsTylerIRL/vantage), Sextant adds four widgets to its **Add widget** menu:
+If you run [%vantage](https://github.com/nosfyl/vantage), Sextant adds four widgets to its **Add widget** menu:
 
 - **Radar:** your pals and watched ships on rings around you (galaxies inside, then stars, planets, moons), lit up as the sweep passes. Watched ships are circled.
 - **Watchlist:** watched ships, silent ones first. Click one to check it now, click its sigil to open it, or type a name to watch another.
