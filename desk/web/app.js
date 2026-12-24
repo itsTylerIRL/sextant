@@ -885,8 +885,18 @@ async function select(n) {
   $('panel').innerHTML = `<div class="phead">${sigilBox(n)}<div class="ptitle"><h2 class="pname">${esc(n.ship)}</h2><div class="sub">${esc(n.kind)}</div></div>${closeBtn}</div>`;
   try {
     const d = await cget('/ship/' + n.ship);
-    if (panelFor === n.ship) renderPanel(d, n);
+    if (panelFor === n.ship) { renderPanel(d, n); askNow(n, d); }
   } catch (e) { $('panel').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+// opening a ship that reads offline asks it again right away, however long the
+// agent would have waited; refreshStatus picks up the answer
+async function askNow(n, d) {
+  if (!auto.on || d.status !== 'dead' || Date.now() - (d.checked || 0) < 60e3) return;
+  try {
+    const r = await fetch(API + '/recheck', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify([n.ship]) });
+    if (r.ok) { cache.delete('/ship/' + n.ship); refreshStatus(); }
+  } catch {}
 }
 
 let panelData = null;
@@ -901,7 +911,7 @@ function browseHead() {
     $('bhd').firstChild.onclick = () => select(ctx);
   } else $('bhd').innerHTML = '';
 }
-const panelSub = (d) => `${esc(d.kind)} · ${d.life === 0 ? 'never booted' : statusText(d.status)}${d.status && d.last && d.status !== 'dead' ? ' · ' + shortAgo(d.last) : ''}`;
+const panelSub = (d) => `${esc(d.kind)} · ${d.life === 0 ? 'never booted' : statusText(d.status)}${d.status && d.last ? (d.status === 'dead' ? ' ' : ' · ') + shortAgo(d.last) : ''}`;
 function renderPanel(d, node = null) {
   const el = $('panel'), top = el.scrollTop, again = panelData && d && panelData.ship === d.ship;
   panelData = d;
@@ -971,7 +981,7 @@ async function loadApps(ship, until = 0) {
   if (!el || panelFor !== ship) return;
   let r;
   try { r = await get('/apps/' + ship); } catch { el.innerHTML = ''; return; }
-  if (panelFor !== ship || !$('apps')) return;
+  if (panelFor !== ship || $('apps') !== el) return;
   if (!r.treaty) { el.innerHTML = ''; return; }
   const waiting = until && Date.now() < until;
   const head = () => '';
@@ -1220,7 +1230,7 @@ async function palAction(d, node, add) {
 // map is open we keep sending the booted ships on screen, plus the selected
 // one, to /api/status. For the owner the agent probes any it hasn't heard
 // from in five minutes (a remote scry it cancels after 20s; silent ships
-// back off up to a day, and at most 50 are out at once) and the next
+// back off up to a day, or 15 minutes if they answered this week, and at most 50 are out at once) and the next
 // reads pick up the answers. While answers are pending a radar sweep turns
 // over the galaxy or star in view, and each result lands with a blip.
 

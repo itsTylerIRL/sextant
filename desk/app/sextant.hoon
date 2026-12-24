@@ -206,9 +206,18 @@
 ::  +backoff: how long to leave a ship that has missed .miss probes in a
 ::  row.  most silent ships are abandoned and stay that way.
 ::
+::  but a ship that answered within +lately is probably restarting or
+::  busy, so it's asked again soon and never left for long.
+::
+++  lately    ~d7
+++  retry     ~s50  ::  after a first miss: the next turn of the timer
 ++  backoff
-  |=  miss=@ud
+  |=  [miss=@ud recent=?]
   ^-  @dr
+  ?:  recent
+    ?:  (lte miss 1)  retry
+    ?:  (lte miss 5)  recheck
+    ~m15
   ?:  (lte miss 1)  ~m15
   ?:  =(2 miss)  ~h1
   ?:  =(3 miss)  ~h6
@@ -488,7 +497,7 @@
     ::  keep our pals and the galaxies fresh without being asked
     ::  (+want-probe limits how often each one is actually asked)
     ::
-    =^  cards  probes  (send-probes:hc auto-targets:hc)
+    =^  cards  probes  (send-probes:hc (weld lapsed:hc auto-targets:hc))
     ::  announce apps we've installed or removed since last time
     ::
     =^  hit-cards  state  (sync-installs:hc state)
@@ -538,9 +547,12 @@
     ?.  &(?=(^ who) ?=(^ at))  `this
     =/  p  (~(get by probes) u.who)
     ?.  &(?=(^ p) =(sent.u.p u.at) (lth got.u.p sent.u.p))  `this
-    :_  this(probes (~(put by probes) u.who u.p(ok `|, miss +(miss.u.p))))
+    ::  one miss isn't enough to call a ship that was up offline
+    ::
+    =/  ok=?  &(=(`& ok.u.p) =(0 miss.u.p))
+    :_  this(probes (~(put by probes) u.who u.p(ok `ok, miss +(miss.u.p))))
     :-  [%pass /probe/(scot %p u.who)/(scot %da u.at) %arvo %a %yawn u.who (probe-path u.at)]
-    ?.  &((~(has in watch) u.who) =(`& ok.u.p))  ~
+    ?.  &((~(has in watch) u.who) !ok =(`& ok.u.p))  ~
     (notify:hc u.who 'stopped answering')
   ?.  ?=([%eyre %connect ~] wire)  (on-arvo:def wire sign-arvo)
   ?>  ?=([%eyre %bound *] sign-arvo)
@@ -1108,8 +1120,9 @@
 ::  it marks any idle peer %dead 30s after the last packet, and stamps
 ::  last-contact when keys arrive or (under mesa) when we merely send.
 ::
-::    %live:    the last finished probe was answered (last: when)
-::    %dead:    the last finished probe went unanswered past +patience
+::    %live:    the last finished probe was answered (last: when), or
+::              it's the first to go unanswered since one was
+::    %dead:    probes are going unanswered past +patience
 ::              (last: when we last heard from them, if ever)
 ::    %unborn:  never probed, and ames has keys but nothing more
 ::
@@ -1126,7 +1139,7 @@
   ::  overdue counts as unanswered even before the yawn timer lands
   ::
   ?:  &((gth sent.u.p got.u.p) (lth sent.u.p (sub now.bowl patience)))
-    `[%dead got.u.p]
+    `[?:(=(`& ok.u.p) %live %dead) got.u.p]
   ?~  ok.u.p  ~
   `[?:(u.ok.u.p %live %dead) got.u.p]
 ::
@@ -1146,7 +1159,22 @@
   ?:  =(who our.bowl)  |
   ?~  p  &
   ?:  (gte got.u.p sent.u.p)  (lth got.u.p (sub now.bowl recheck))
-  (lth sent.u.p (sub now.bowl (backoff miss.u.p)))
+  (lth sent.u.p (sub now.bowl (backoff miss.u.p (recent u.p))))
+::
+::  +recent: has it answered +lately?
+::
+++  recent
+  |=  p=probe
+  ^-  ?
+  (gth got.p (sub now.bowl lately))
+::
+::  +lapsed: ships that answered +lately but missed their last probe
+::
+++  lapsed
+  ^-  (list ship)
+  %+  murn  ~(tap by probes)
+  |=  [w=ship p=probe]
+  ?.(&((gth miss.p 0) (recent p)) ~ `w)
 ::
 ++  probe-3-to-4
   |=  p=probe-3
@@ -1679,7 +1707,7 @@
   =/  p  (~(get by probes) who)
   ?~  p  &
   ?:  (in-flight p)  |
-  (lth sent.u.p (sub now.bowl recheck))
+  (lth sent.u.p (sub now.bowl ?:(=(1 miss.u.p) retry recheck)))
 ::
 ++  events-json
   |=  es=(list event)
@@ -1806,7 +1834,8 @@
   'unknown'
 ::
 ::  +trace-json: [{ship kind side status last rtt waiting lane}, ...]
-::  rtt (ms) is from the last probe, if it has been answered
+::  rtt (ms) is from the last probe, if it has been answered.  a hop that
+::  missed this probe reads %dead here, even if it's only the first miss
 ::
 ++  trace-json
   |=  who=ship
@@ -1817,6 +1846,8 @@
   |=  [hop=ship side=?(%us %them %both)]
   =/  q  (status hop ctx)
   =/  p  (~(get by probes) hop)
+  =?  q  &(?=(^ p) (gth sent.u.p got.u.p) !(in-flight p))
+    `[%dead got.u.p]
   =,  enjs:format
   %-  pairs
   :~  ship+s+(scot %p hop)
