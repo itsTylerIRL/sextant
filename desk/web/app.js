@@ -1287,10 +1287,16 @@ async function refreshStatus() {
   refreshStatus().finally(() => setTimeout(tick, auto.checking ? AUTO_BUSY : AUTO_EVERY));
 })();
 
-function dive(n) { if (opens(n)) location.hash = '#/' + n.ship; }
+// the map can be moved without the address changing, so going to the address we're already at still has to go there
+const goTo = (h) => { if (location.hash === h) route(); else location.hash = h; };
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[href^="#/"]');
+  if (a && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.shiftKey && a.getAttribute('href') === location.hash) route();
+});
+function dive(n) { if (opens(n)) goTo('#/' + n.ship); }
 function up() {
   const p = sky.ctx?.parentNode;
-  location.hash = p ? '#/' + p.ship : '#/';
+  goTo(p ? '#/' + p.ship : '#/');
 }
 
 async function ping(p) {
@@ -2274,7 +2280,7 @@ function pickSugg(i) {
   const it = sugg.items[i];
   if (!it) return;
   hideSugg(); sugg.q.value = ''; sugg.q.blur();
-  location.hash = '#/' + it.name;
+  goTo('#/' + it.name);
 }
 sugg.q.addEventListener('input', suggest);
 sugg.q.addEventListener('focus', suggest);
@@ -2294,7 +2300,7 @@ $('search').onsubmit = (e) => {
   const addr = $('q').value.trim().toLowerCase();
   if (/^0x[0-9a-f]{40}$/.test(addr)) { hideSugg(); $('q').value = ''; location.hash = '#/owner/' + addr; return; }
   const p = normalize($('q').value);
-  if (p) { hideSugg(); $('q').value = ''; location.hash = '#/' + p; }
+  if (p) { hideSugg(); $('q').value = ''; goTo('#/' + p); }
 };
 
 // keep it live: re-read the tree every 5 minutes without moving the view
