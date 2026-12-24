@@ -79,22 +79,49 @@ function cls(s) {
   return 'keyed';
 }
 const isPal = (s) => !!(s.target || s.leech);
+// what the colours mean, in the layers panel
 const CLASSES = [
-  ['live', 'online'], ['dead', 'offline'], ['stale', 'not heard lately'], ['unborn', 'pending'],
-  ['keyed', 'booted, not contacted'], ['cold', 'spawned, never booted'], ['pal', '%pals'], ['peer', 'peers'],
+  ['live', 'Online'], ['dead', 'Offline'], ['stale', 'Not heard lately'], ['unborn', 'Pending'], ['keyed', 'Not checked yet'],
 ];
-const SIZE = { cold: 0.7, keyed: 0.9, stale: 0.95, unborn: 1, dead: 1, live: 1.15 };
+const FOCI = [[null, 'All'], ['live', 'Online'], ['pal', 'Pals'], ['peer', 'Peers']];
+const SIZE = { cold: 0.6, keyed: 0.7, stale: 0.9, unborn: 0.9, dead: 0.75, live: 1 };
 
 let P = {};
+// the stylesheet's colours as plain rgba(), whatever they were written as
+const inkpot = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
 function readPalette() {
-  const cs = getComputedStyle(document.documentElement);
-  const v = (k) => cs.getPropertyValue('--' + k).trim();
-  P = {
-    bg: v('sky-bg'), ring: v('sky-ring'), slot: v('sky-slot'), dust: v('sky-dust'),
-    keyed: v('sky-keyed'), cold: v('sky-cold'), live: v('live'), dead: v('dead'),
-    unborn: v('unborn'), stale: v('stale'), accent: v('accent'), ink: v('ink'), muted: v('muted'),
+  const probe = document.createElement('i'); probe.style.display = 'none'; document.body.append(probe);
+  const v = (k) => {
+    probe.style.color = `var(--${k})`;
+    inkpot.clearRect(0, 0, 1, 1); inkpot.fillStyle = getComputedStyle(probe).color; inkpot.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = inkpot.getImageData(0, 0, 1, 1).data; return `rgba(${r},${g},${b},${+(a / 255).toFixed(3)})`;
   };
+  P = {
+    bg: v('sky'), ring: v('sky-line'), slot: v('sky-line'), dust: v('faint'),
+    keyed: v('off'), cold: v('faint'), live: v('ok'), dead: v('off'), bad: v('bad'),
+    unborn: v('violet'), stale: v('stale'), accent: v('acc'), ink: v('text'), muted: v('dim'),
+  };
+  probe.remove();
 }
+
+// ---------------------------------------------------------------- vantage
+//
+// In a Vantage window we wear its colours and corners, move when it asks, and
+// open apps in windows of their own. Anywhere else none of this does anything.
+const VAN = { can: [] };
+const tell = (m) => { if (parent !== window) parent.postMessage(m, location.origin); };
+addEventListener('message', (e) => {
+  if (parent === window || e.source !== parent || e.origin !== location.origin || !e.data || !e.data.vantage) return;
+  const m = e.data, root = document.documentElement;
+  if (m.vantage === 'app') VAN.can = m.can || [];
+  else if (m.vantage === 'go' && typeof m.path === 'string') location.hash = m.path.split('#')[1] || '#/';
+  else if (m.vantage === 'theme' && m.vars) {
+    root.classList.toggle('light', !!m.light);
+    for (const k in m.vars) if (/^--[a-z0-9-]+$/.test(k)) root.style.setProperty(k, m.vars[k]);
+    try { localStorage.setItem('sextant-look', JSON.stringify({ light: !!m.light, vars: m.vars })); } catch {}
+    readPalette(); sigilImgs.clear(); sky.dirty = true; kick();
+  }
+});
 
 // a star's parent galaxy is its last syllable: ~lorfus → ~fus
 const GALAXY_BY_SUFFIX = new Map();
@@ -206,8 +233,10 @@ function buildTree(raw, at = Date.now()) {
 // children, and their children in turn, since those hang off their position.
 let showCold = false;
 try { showCold = localStorage.getItem('sextant-show-cold') === '1'; } catch {}
-let showEsc = true;
-try { showEsc = localStorage.getItem('sextant-show-esc') !== '0'; } catch {}
+let showAdopted = false;
+try { showAdopted = localStorage.getItem('sextant-adopted') === '1'; } catch {}
+let showEsc = false; // all of them at once is a lot: a ship's own show when you pick it
+try { showEsc = localStorage.getItem('sextant-esc') === '1'; } catch {}
 function layoutNode(node) {
   const all = [...(node.allStars || []), ...(node.allPlanets || []), ...(node.allMoons || [])];
   const vis = showCold ? all : all.filter((k) => k.life !== 0);
@@ -274,7 +303,7 @@ async function loadPeers() {
       }
     }
     if (T) for (const n of T.byName.values()) prep(n);
-    legend(); sky.dirty = true; kick();
+    legend(); if (sky.focus === 'peer') { listedFor = undefined; listFor(sky.ctx); } sky.dirty = true; kick();
   } catch {}
 }
 
@@ -321,7 +350,7 @@ const sky = {
   w: 0, h: 0, dpr: 1, cam: { x: 0, y: 0, z: 1 }, fly: null,
   hover: null, sel: null, focus: null, dirty: true, raf: 0, drawn: [], ctx: null,
 };
-const DUST = Array.from({ length: 420 }, (_, i) => [hash(i * 3 + 1), hash(i * 3 + 2), 0.15 + hash(i * 3 + 3) * 0.55, hash(i + 77) > 0.93 ? 1.6 : 1]);
+const DUST = Array.from({ length: 130 }, (_, i) => [hash(i * 3 + 1), hash(i * 3 + 2), 0.1 + hash(i * 3 + 3) * 0.4, hash(i + 77) > 0.93 ? 1.6 : 1]);
 
 const unit = () => (Math.min(sky.w, sky.h) / 2) * 0.9;
 const pxScale = () => unit() * sky.cam.z;
@@ -333,12 +362,12 @@ const ZMAX = 40000;
 // while its disc is small, then a hub that grows with it once it opens
 function dotPx(n, discPx) {
   // open hubs stay small so the ships they sponsor show through
-  if (n.kind === 'galaxy') return Math.min(26, Math.max(Math.min(discPx * 0.4, 6.5), discPx * 0.09));
-  if (n.kind === 'star') return Math.min(18, Math.max(1.2, Math.min(discPx * 0.45, 5), discPx * 0.09));
+  if (n.kind === 'galaxy') return Math.min(24, Math.max(Math.min(discPx * 0.42, 2.6 + 3.4 * Math.sqrt(Math.min(1, n.ns / 256))), discPx * 0.08)); // the more stars, the bigger
+  if (n.kind === 'star') return Math.min(18, Math.max(1.1, Math.min(discPx * 0.4, 4.5), discPx * 0.09));
   if (n.kind === 'moon') return Math.min(12, Math.max(1.6, discPx * 0.5));
   // a planet with moons is a hub: keep it smaller so its moons show
   if (n.kids?.length) return Math.min(22, Math.max(1.8, Math.min(discPx * 0.5, 7), discPx * 0.22));
-  return Math.min(20, Math.max(1.8, discPx * 0.5));
+  return Math.min(18, Math.max(1.2, discPx * 0.4));
 }
 const OPEN = 18; // a disc opens once it is this many px in radius
 
@@ -411,7 +440,7 @@ function drawContainer(c, node, sx, sy, Rpx, later) {
   const k = pxScale();
   const L = node.layout;
   if (L && node.slotKids) {
-    c.strokeStyle = P.slot; c.lineWidth = 1.2; c.globalAlpha = a;
+    c.strokeStyle = P.slot; c.lineWidth = 1; c.globalAlpha = a * 0.7;
     c.beginPath();
     if (!L.m) {
       // a handful of children: a spoke to each
@@ -433,8 +462,6 @@ function drawContainer(c, node, sx, sy, Rpx, later) {
   c.globalAlpha = 1;
   if (node.kind === 'star' && !node.loaded) {
     ensureKids(node);
-    c.fillStyle = P.muted; c.font = '11px ui-monospace, "SF Mono", Menlo, monospace'; c.textAlign = 'center';
-    c.globalAlpha = a; c.fillText(`loading ${node.n.toLocaleString()} planets…`, sx, sy + Rpx * 0.6); c.globalAlpha = 1; c.textAlign = 'left';
   }
   for (const kid of node.kids) {
     const [x, y] = toScreen(kid.x, kid.y), kr = kid.R * k;
@@ -446,29 +473,31 @@ function drawContainer(c, node, sx, sy, Rpx, later) {
 
 function drawNode(c, n, sx, sy, r, alpha) {
   r *= SIZE[n.c] ?? 1;
-  const a = (matches(n) ? 1 : 0.1) * alpha, col = P[n.c];
+  const a = (matches(n) ? 1 : 0.12) * alpha, col = P[n.c], here = n.c === 'live';
   if (a <= 0.01) return;
-  if (n.c === 'live' || n.c === 'dead' || n.c === 'unborn') {
-    c.globalAlpha = 0.18 * a; c.fillStyle = col;
-    c.beginPath(); c.arc(sx, sy, r + Math.min(r * 1.6, 9), 0, TAU); c.fill();
+  if (here) { // who's here is what you should see first
+    c.globalAlpha = 0.16 * a; c.fillStyle = col;
+    c.beginPath(); c.arc(sx, sy, r + Math.min(r * 0.75, 5), 0, TAU); c.fill();
   }
-  c.globalAlpha = a; c.fillStyle = col;
-  c.beginPath(); c.arc(sx, sy, r, 0, TAU); c.fill();
-  if (n.pal) { c.strokeStyle = P.accent; c.lineWidth = 1.2; c.beginPath(); c.arc(sx, sy, r + 2.5, 0, TAU); c.stroke(); }
-  if (sky.focus === 'peer' && n.peerHost && !n.peer) { c.strokeStyle = P.live; c.lineWidth = 1.2; c.setLineDash([3, 3]); c.beginPath(); c.arc(sx, sy, r + 4, 0, TAU); c.stroke(); c.setLineDash([]); }
-  if (n.adopted && r > 1.5) { c.strokeStyle = P.accent; c.lineWidth = 1.2; c.setLineDash([2, 2]); c.beginPath(); c.arc(sx, sy, r + (n.pal ? 5 : 2.5), 0, TAU); c.stroke(); c.setLineDash([]); }
-  // the selected ship wears its sigil once it is big enough to read
-  if (n === sky.sel && r >= 11) {
-    const img = sigilImage(n.ship, col);
-    if (img) { const s = r * 1.3; c.globalAlpha = a; c.drawImage(img, sx - s / 2, sy - s / 2, s, s); c.globalAlpha = 1; }
+  c.globalAlpha = a; c.lineWidth = 1.2;
+  if (r >= 10 && sigilOK(n.ship)) { // a hub: its sigil in a ring
+    c.fillStyle = P.bg; c.strokeStyle = col;
+    c.beginPath(); c.arc(sx, sy, r, 0, TAU); c.fill(); c.stroke();
+    const img = sigilImage(n.ship, here ? P.live : P.ink);
+    if (img) { const s = r * 1.15; c.drawImage(img, sx - s / 2, sy - s / 2, s, s); }
+  } else {
+    c.fillStyle = col; c.beginPath(); c.arc(sx, sy, r, 0, TAU);
+    if (n.c === 'keyed' && r > 2) { c.strokeStyle = col; c.stroke(); } else c.fill();
   }
+  if (n.pal) { c.strokeStyle = P.accent; c.beginPath(); c.arc(sx, sy, r + 3, 0, TAU); c.stroke(); }
+  // sponsored by someone other than its parent
+  if (showAdopted && n.adopted && r > 2) { c.strokeStyle = P.accent; c.globalAlpha = a * 0.6; c.setLineDash([2, 3]); c.beginPath(); c.arc(sx, sy, r + (n.pal ? 6 : 3), 0, TAU); c.stroke(); c.setLineDash([]); }
   if (n.mine) {
-    c.strokeStyle = P.accent; c.lineWidth = 1.5; c.beginPath(); c.arc(sx, sy, r + 6, 0, TAU); c.stroke();
-    c.beginPath();
+    c.globalAlpha = a; c.strokeStyle = P.accent; c.beginPath();
     for (let q = 0; q < 4; q++) {
       const ang = (q * TAU) / 4;
-      c.moveTo(sx + Math.cos(ang) * (r + 8), sy + Math.sin(ang) * (r + 8));
-      c.lineTo(sx + Math.cos(ang) * (r + 13), sy + Math.sin(ang) * (r + 13));
+      c.moveTo(sx + Math.cos(ang) * (r + 4), sy + Math.sin(ang) * (r + 4));
+      c.lineTo(sx + Math.cos(ang) * (r + 8), sy + Math.sin(ang) * (r + 8));
     }
     c.stroke();
   }
@@ -482,7 +511,7 @@ function drawNode(c, n, sx, sy, r, alpha) {
 function nameTag(c, n, col) {
   if (!n || !sky.drawn.includes(n)) return;
   const big = n.sr > 10;
-  c.font = (big ? '600 12px' : '11px') + ' ui-monospace, "SF Mono", Menlo, monospace';
+  c.font = (big ? '600 12px' : '11px') + ' "JetBrains Mono", ui-monospace, Menlo, monospace';
   let x, y;
   if (big) { c.textAlign = 'center'; x = n.sx; y = n.sy + n.sr + 18; }
   else { c.textAlign = 'left'; x = n.sx + n.sr + 9; y = n.sy + 4; }
@@ -494,10 +523,7 @@ function nameTag(c, n, col) {
 // ---------------------------------------------------------------- radar
 
 const blips = [];
-const rgba = (hex, a) => {
-  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
-  return m ? `rgba(${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)},${a})` : `rgba(127,127,127,${a})`;
-};
+const rgba = (col, a) => { const m = /(\d+),\s*(\d+),\s*(\d+)/.exec(col || ''); return m ? `rgba(${m[1]},${m[2]},${m[3]},${a})` : `rgba(127,127,127,${a})`; };
 // results wait here until the sweep line passes over their ship, so the
 // map changes colour in the line's wake
 const held = new Map(); // node -> { st, last, t }
@@ -511,12 +537,13 @@ function sweepGeom(now) {
   let cx, cy, R;
   if (n && sky.drawn.includes(n)) { cx = n.sx; cy = n.sy; R = n.R * k; }
   else { [cx, cy] = toScreen(0, 0); R = 1.05 * k; }
-  return { cx, cy, R: Math.min(R, Math.hypot(sky.w, sky.h)), a: ((now / 2400) * TAU) % TAU };
+  return { cx, cy, R: Math.min(R, Math.hypot(sky.w, sky.h)), a: ((now / 4000) * TAU) % TAU };
 }
 
 function applyResult(n, r) {
+  const was = n.status;
   n.status = r.st; n.last = r.last; prep(n);
-  if (!reduceMotion) blips.push({ n, t: performance.now() });
+  if (!reduceMotion && (r.st === 'live' || was === 'live')) blips.push({ n, t: performance.now() });
   const d = panelData;
   if (d && d.ship === n.ship && (d.status !== n.status || d.last !== n.last)) {
     d.status = n.status; d.last = n.last;
@@ -542,7 +569,7 @@ function reveal(g, now) {
   let any = false;
   for (const [n, r] of held) {
     const dx = n.sx - g.cx, dy = n.sy - g.cy;
-    let hit = now - r.t > 3000 || !sky.drawn.includes(n) || Math.hypot(dx, dy) > g.R + 4;
+    let hit = now - r.t > 4200 || !sky.drawn.includes(n) || Math.hypot(dx, dy) > g.R + 4;
     if (!hit) hit = (g.a - Math.atan2(dy, dx) + 2 * TAU) % TAU <= swept;
     if (hit) { held.delete(n); applyResult(n, r); any = true; }
   }
@@ -550,16 +577,16 @@ function reveal(g, now) {
 }
 
 function drawSweep(c, now) {
-  const g = sweepGeom(now), { cx, cy, R, a } = g, span = 1.2, col = P.live;
+  const g = sweepGeom(now), { cx, cy, R, a } = g, span = 0.9, col = P.accent;
   if (c.createConicGradient) {
     const g = c.createConicGradient(a - span, cx, cy);
     g.addColorStop(0, rgba(col, 0));
-    g.addColorStop(span / TAU, rgba(col, 0.2));
+    g.addColorStop(span / TAU, rgba(col, 0.07));
     g.addColorStop(Math.min(1, span / TAU + 0.001), rgba(col, 0));
     c.fillStyle = g;
-  } else c.fillStyle = rgba(col, 0.08);
+  } else c.fillStyle = rgba(col, 0.04);
   c.beginPath(); c.moveTo(cx, cy); c.arc(cx, cy, R, a - span, a); c.closePath(); c.fill();
-  c.strokeStyle = rgba(col, 0.55); c.lineWidth = 1.2;
+  c.strokeStyle = rgba(col, 0.25); c.lineWidth = 1;
   c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R); c.stroke();
   reveal(g, now);
 }
@@ -588,27 +615,25 @@ function updateContext() {
   renderContext();
 }
 
+// one line under the name of the place: what's here, and how much of it is up
+const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
+function subtitle() {
+  if (!T) return;
+  const ctx = sky.ctx, all = ctx ? ctx.kids : T.gals, live = all.filter((n) => n.c === 'live').length;
+  const kind = !ctx || !all.length ? '' : all.every((n) => n.kind === all[0].kind) ? all[0].kind : 'ship';
+  const what = !ctx ? `256 galaxies · ${T.gals.reduce((a, g) => a + g.ns, 0).toLocaleString()} stars` : kind ? plural(all.length, kind) : ctx.kind === 'star' && !ctx.loaded ? plural(ctx.n || 0, 'planet') : 'no ships';
+  const busy = !auto.on ? 'live checks off' : auto.checking ? `checking ${auto.checking}` : '';
+  const html = `${what} · <b class="on">${live.toLocaleString()} online</b>${busy ? ` · <span class="chk">${busy}</span>` : ''}`;
+  if ($('title').innerHTML !== html) $('title').innerHTML = html;
+}
+
 function renderContext() {
   if ($('explore').hidden) return;
   const ctx = sky.ctx;
   const chain = [];
   for (let n = ctx; n; n = n.parentNode) chain.unshift(n);
-  const sel = sky.sel && !chain.includes(sky.sel) ? sky.sel : null;
-  const parts = [...chain, ...(sel ? [sel] : [])];
-  crumbs.innerHTML = parts.length
-    ? `<a href="#/">network</a>` + parts.map((n, i) => `<span class="sep">›</span>` + (i === parts.length - 1 ? `<b>${esc(n.ship)}</b>` : `<a href="#/${esc(n.ship)}">${esc(n.ship)}</a>`)).join('') + `<span class="muted crumbnote">by sponsor</span>`
-    : '<b>network</b><span class="muted crumbnote">ships placed under their current sponsor</span>';
-  if (!ctx) {
-    const st = T.gals.reduce((a, g) => a + g.ns, 0);
-    $('title').innerHTML = `<b>256 galaxies</b><span>${st.toLocaleString()} sponsored stars · zoom in to open a galaxy</span>`;
-  } else if (ctx.kind === 'galaxy') {
-    const own = ctx.allStars.filter((s) => !s.adopted).length;
-    const shown = ctx.kids.filter((s) => s.kind === 'star').length;
-    $('title').innerHTML = `<b>${esc(ctx.ship)}</b><span>${shown} ${showCold ? '' : 'booted '}star${shown === 1 ? '' : 's'}${showCold ? '' : ` of ${ctx.ns} sponsored`}${ctx.ns - own ? ` · ${ctx.ns - own} adopted` : ''}${ctx.np ? ` · ${ctx.np} planets` : ''}</span>`;
-  } else {
-    const shown = ctx.loaded ? ctx.kids.length : null;
-    $('title').innerHTML = `<b>${esc(ctx.ship)}</b><span>${shown == null ? `sponsors ${ctx.n.toLocaleString()} planets` : `${shown.toLocaleString()} ${showCold ? '' : 'booted '}planet${shown === 1 ? '' : 's'}${showCold ? '' : ` of ${ctx.n.toLocaleString()}`}`} · via ${esc(ctx.parentNode.ship)}</span>`;
-  }
+  crumbs.innerHTML = [ctx ? '<a href="#/">Network</a>' : '<b>Network</b>', ...chain.map((n, i) => (i === chain.length - 1 ? `<b>${esc(n.ship)}</b>` : `<a href="#/${esc(n.ship)}">${esc(n.ship)}</a>`))].join('<span class="sep">/</span>');
+  subtitle();
   if (!sky.sel) renderPanel(null);
   listFor(ctx);
 }
@@ -628,21 +653,11 @@ function draw(now) {
   if (!reduceMotion && scanning()) { drawSweep(c, now); loop = true; } else sweepPrev = null;
   if (blips.length) { drawBlips(c, now); loop = true; }
   if (trace && T) { drawTrace(c, now); loop = true; }
-  if (T && showEsc) drawEscapes(c);
+  if (T) drawEscapes(c);
   if (T && !sky.fly) drawWatched(c);
   if (glides.length) { drawGlides(c, now); loop = true; }
   if (!sky.fly) {
-    const live = sky.drawn.filter((n) => n.c === 'live' && matches(n));
-    if (!reduceMotion && live.length && live.length < 3000) {
-      c.strokeStyle = P.live; c.lineWidth = 1;
-      for (const n of live) {
-        const ph = (now / 2600 + hash(n.idx ?? 0)) % 1;
-        c.globalAlpha = (1 - ph) * 0.55;
-        c.beginPath(); c.arc(n.sx, n.sy, n.sr + 1 + ph * Math.min(n.sr * 2 + 6, 16), 0, TAU); c.stroke();
-      }
-      c.globalAlpha = 1; loop = true;
-    }
-    for (const [n, col, extra] of [[sky.hover, P.ink, 4], [sky.sel, P.accent, 6]]) {
+    for (const [n, col, extra] of [[sky.hover, P.ink, 4], [sky.sel, P.accent, 5]]) {
       if (!n || !sky.drawn.includes(n)) continue;
       c.strokeStyle = col; c.lineWidth = 1.5;
       c.beginPath(); c.arc(n.sx, n.sy, n.sr + extra, 0, TAU); c.stroke();
@@ -658,6 +673,7 @@ function kick() { if (!sky.raf) sky.raf = requestAnimationFrame(frame); }
 
 // fly: zoom on a log scale and move so the target slides in smoothly
 function flyTo(x, y, z, instant = false) {
+  tip(null); sky.hover = null;
   z = clamp(z, 0.6, ZMAX);
   if (instant || reduceMotion) { sky.cam = { x, y, z }; sky.fly = null; sky.dirty = true; kick(); return; }
   sky.fly = { from: { ...sky.cam }, to: { x, y, z }, t0: performance.now(), dur: 1100 };
@@ -750,7 +766,7 @@ document.querySelectorAll('[data-z]').forEach((b) => (b.onclick = () => {
 }));
 window.addEventListener('keydown', (e) => {
   if (e.target.closest('input')) return;
-  if (e.key === 'Escape') { if (sky.sel) select(null); else up(); }
+  if (e.key === 'Escape') { if (layersOpen()) showLayers(false); else if (sky.sel) select(null); else up(); }
   else if (e.key === '+' || e.key === '=') zoomAt(sky.w / 2, sky.h / 2, 1.5);
   else if (e.key === '-') zoomAt(sky.w / 2, sky.h / 2, 1 / 1.5);
   else if (e.key === '0') { location.hash = '#/'; flyTo(0, 0, 1); }
@@ -760,49 +776,75 @@ function tip(n, pt) {
   const el = $('tip');
   if (!n) { el.hidden = true; return; }
   const rel = n.target && n.leech ? 'mutual pal' : n.target ? 'you added them' : n.leech ? 'they added you' : '';
-  const spon = n.kind === 'galaxy' ? `sponsors ${n.ns} stars${n.np ? `, ${n.np} planets` : ''}` : n.kind === 'star' ? `sponsors ${n.n.toLocaleString()} planets · under ${n.parentNode.ship}` : `under ${n.parentNode?.ship ?? ''}`;
-  el.innerHTML = `<b>${esc(n.ship)}</b><span>${esc(n.kind)} · ${esc(n.life === 0 ? 'never booted' : statusText(n.status))}${n.status && n.last ? ' · ' + ago(n.last) : ''}</span><span>${esc(spon)}</span>${n.adopted ? `<span class="pal">adopted · spawned under ${esc(n.origin)}</span>` : ''}${n.peer ? '<span>your ship has talked to it</span>' : ''}${n.probing ? '<span>checking…</span>' : ''}${rel ? `<span class="pal">${rel}</span>` : ''}`;
+  const has = n.kind === 'galaxy' ? plural(n.ns, 'star') : n.kind === 'star' ? plural(n.n, 'planet') : '';
+  const state = n.probing ? 'checking' : n.life === 0 ? 'never booted' : statusText(n.status);
+  el.innerHTML = `<b>${esc(n.ship)}</b><span>${[esc(n.kind), has, `<i class="${n.c === 'live' ? 'on' : ''}">${esc(state)}</i>`].filter(Boolean).join(' · ')}</span>${rel || n.adopted ? `<span class="pal">${[rel, n.adopted ? 'adopted from ' + esc(n.origin) : ''].filter(Boolean).join(' · ')}</span>` : ''}`;
   el.hidden = false;
   const x = Math.min(pt[0] + 14, sky.w - el.offsetWidth - 8), y = pt[1] + 16 + el.offsetHeight > sky.h ? pt[1] - el.offsetHeight - 10 : pt[1] + 16;
   el.style.transform = `translate(${x}px, ${y}px)`;
 }
 
+// what's lit on the map, and listed beside it
+function setFocus(f) {
+  sky.focus = sky.focus === f ? null : f;
+  sky.dirty = true; listedFor = undefined; listFor(sky.ctx); legend(); kick();
+}
+const layersOpen = () => !$('layers').hidden;
+function showLayers(yes) { $('layers').hidden = !yes; $('layerbtn').setAttribute('aria-expanded', yes); $('layerbtn').classList.toggle('on', yes); if (yes) drawLayers(); }
 function legend() {
-  const el = $('legend');
-  if (!T) { el.innerHTML = ''; return; }
-  const all = [...T.gals, ...T.gals.flatMap((g) => g.allStars)];
-  const count = (k) => (k === 'peer' ? PEERS.size : all.filter((n) => (k === 'pal' ? n.pal : n.c === k)).length);
-  const ownerChip = OWNED ? `<button data-owner class="on" title="stop highlighting this address's points">◎ ${esc(OWNER.slice(0, 6) + '…' + OWNER.slice(-4))} · ${OWNED.size} ✕</button>` : '';
-  el.innerHTML = ownerChip + CLASSES.map(([k, label]) => {
-    const n = count(k);
-    if (!n) return '';
-    if (k === 'cold') return `<button data-cold class="${showCold ? '' : 'off'}" title="${showCold ? 'hide' : 'show'} ships that were spawned but never booted"><i class="dot cold"></i>never booted <span>${showCold ? n.toLocaleString() : 'hidden'}</span></button>`;
-    return `<button data-focus="${k}" class="${sky.focus === k ? 'on' : ''}" title="${k === 'peer' ? 'show only ships your ship has talked to, and the galaxies and stars they live under' : `show only: ${label} (counts are galaxies and stars)`}"><i class="dot ${k}"></i>${label} <span>${n.toLocaleString()}</span></button>`;
-  }).join('') + (() => {
-    const n = escaping().length;
-    return n ? `<button data-esc class="${showEsc ? '' : 'off'}" title="${showEsc ? 'hide' : 'show'} the dashed arcs for pending escape requests"><i class="dash"></i>escapes <span>${showEsc ? n.toLocaleString() : 'hidden'}</span></button>` : '';
-  })();
-  const oc = el.querySelector('[data-owner]');
-  if (oc) oc.onclick = () => { OWNED = null; OWNER = null; OWNED_HOSTS = new Set(); sky.dirty = true; legend(); kick(); };
-  el.querySelectorAll('[data-focus]').forEach((b) => (b.onclick = () => {
-    sky.focus = sky.focus === b.dataset.focus ? null : b.dataset.focus;
-    sky.dirty = true; legend(); kick();
-  }));
-  const cb = el.querySelector('[data-cold]');
-  if (cb) cb.onclick = () => {
+  if (!T) return;
+  $('focus').innerHTML = (OWNED ? `<button data-owner class="on" title="Stop showing only this address's ships">${esc(OWNER.slice(0, 6) + '…' + OWNER.slice(-4))} · ${OWNED.size} ✕</button>` : '')
+    + FOCI.map(([k, label]) => `<button data-focus="${k || ''}" class="${(sky.focus || null) === k && !OWNED ? 'on' : ''}" aria-pressed="${(sky.focus || null) === k}">${label}</button>`).join('');
+  subtitle();
+  if (layersOpen()) drawLayers();
+}
+$('focus').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  OWNED = null; OWNER = null; OWNED_HOSTS = new Set();
+  if (b.dataset.owner != null) { sky.dirty = true; legend(); kick(); return; }
+  const f = b.dataset.focus || null; sky.focus = null; f ? setFocus(f) : setFocus(null);
+};
+function drawLayers() {
+  const all = [...T.gals, ...T.gals.flatMap((g) => g.allStars)], n = {};
+  for (const x of all) n[x.c] = (n[x.c] || 0) + 1;
+  const sw = (id, label, on, note) => `<button class="lsw" role="switch" aria-checked="${on}" data-sw="${id}"><span>${label}</span><small>${note}</small><i></i></button>`;
+  $('layers').innerHTML = `<div class="lbl">Galaxies and stars</div>
+    ${CLASSES.filter(([k]) => n[k]).map(([k, label]) => `<button class="lkey${sky.focus === k ? ' on' : ''}" data-key="${k}"><i class="dot ${k}"></i><span>${label}</span><small>${n[k].toLocaleString()}</small></button>`).join('')}
+    <div class="lkey mark"><i class="dot pal"></i><span>Your pals</span><small>${T.gals.concat(...T.gals.map((g) => g.allStars)).filter((x) => x.pal).length}</small></div>
+    <div class="lbl">Layers</div>
+    ${sw('esc', 'Escape requests', showEsc, escaping().length)}
+    ${sw('adopted', 'Adopted ships', showAdopted, T.gals.reduce((a, g) => a + g.allStars.filter((x) => x.adopted).length, 0))}
+    ${sw('cold', 'Never booted', showCold, (n.cold || 0).toLocaleString())}
+    ${sw('auto', 'Live checks', auto.on, '')}`;
+}
+$('layers').onclick = (e) => {
+  const k = e.target.closest('[data-key]'), w = e.target.closest('[data-sw]')?.dataset.sw;
+  if (k) return setFocus(k.dataset.key);
+  if (w === 'esc') { showEsc = !showEsc; try { localStorage.setItem('sextant-esc', showEsc ? '1' : '0'); } catch {} }
+  if (w === 'adopted') { showAdopted = !showAdopted; try { localStorage.setItem('sextant-adopted', showAdopted ? '1' : '0'); } catch {} }
+  if (w === 'cold') {
     showCold = !showCold;
     try { localStorage.setItem('sextant-show-cold', showCold ? '1' : '0'); } catch {}
     for (const g of T.gals) layoutNode(g);
     sky.ctx = undefined; listedFor = undefined;
-    sky.dirty = true; legend(); kick();
-  };
-  const eb = el.querySelector('[data-esc]');
-  if (eb) eb.onclick = () => {
-    showEsc = !showEsc;
-    try { localStorage.setItem('sextant-show-esc', showEsc ? '1' : '0'); } catch {}
-    sky.dirty = true; legend(); kick();
-  };
-}
+  }
+  if (w === 'auto') toggleAuto();
+  if (w) { sky.dirty = true; legend(); kick(); }
+};
+$('layerbtn').onclick = () => T && showLayers(!layersOpen());
+addEventListener('pointerdown', (e) => { if (layersOpen() && !e.target.closest('#layers, #layerbtn')) showLayers(false); });
+const ICO = {
+  layers: '<svg viewBox="0 0 24 24"><path d="M12 4 3.5 8.5 12 13l8.5-4.5zM4.5 13 12 17l7.5-4M4.5 16.8 12 20.8l7.5-4"/></svg>',
+  side: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M14.5 5v14"/></svg>',
+};
+$('layerbtn').innerHTML = ICO.layers; $('sidebtn').innerHTML = ICO.side;
+
+// the panel beside the map can be put away
+let sideOn = true;
+try { sideOn = localStorage.getItem('sextant-side') !== '0'; } catch {}
+function sideState() { $('explore').classList.toggle('wide', !sideOn); $('sidebtn').title = sideOn ? 'Hide the side panel' : 'Show the side panel'; $('sidebtn').classList.toggle('on', sideOn); }
+$('sidebtn').onclick = () => { sideOn = !sideOn; try { localStorage.setItem('sextant-side', sideOn ? '1' : '0'); } catch {} sideState(); };
+sideState();
 
 // ---------------------------------------------------------------- sigils
 
@@ -811,22 +853,19 @@ function sigilSvg(p, size, fg, bg) {
   if (!sigilOK(p)) return null;
   try { return window.urbitSigil({ point: p, size, foreground: fg, background: bg, space: 'default' }); } catch { return null; }
 }
-// sigils sit straight on the ship's status colour, drawn in the sky colour
-const statusColor = (n) => P[cls(n)] || P.cold;
 const sigilImgs = new Map();
-function sigilImage(p, bg) {
-  const key = p + bg;
+function sigilImage(p, fg) {
+  const key = p + fg;
   if (sigilImgs.has(key)) { const im = sigilImgs.get(key); return im.complete && im.naturalWidth ? im : null; }
-  const svg = sigilSvg(p, 128, P.bg, bg);
+  const svg = sigilSvg(p, 128, fg, 'transparent');
   const im = new Image();
   if (svg) { im.onload = () => { sky.dirty = true; kick(); }; im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.replace('viewbox', 'viewBox')); }
   sigilImgs.set(key, im);
   return null;
 }
-function sigilBox(n, size = 72) {
-  const bg = statusColor(n);
-  const svg = sigilSvg(n.ship, size, P.bg, bg);
-  return svg ? `<div class="sigil" style="background:${bg}" aria-hidden="true">${svg}</div>` : '';
+function sigilBox(n, size = 48) {
+  const svg = sigilSvg(n.ship, size, 'currentColor', 'transparent');
+  return svg ? `<div class="sigil ${cls(n)}" aria-hidden="true">${svg}</div>` : '';
 }
 
 // ---------------------------------------------------------------- panel
@@ -842,8 +881,8 @@ async function select(n) {
   sky.sel = n; kick();
   renderContext();
   if (!n) { panelFor = null; renderPanel(null); return; }
-  panelFor = n.ship;
-  $('panel').innerHTML = `<h2 class="pname">${dot(n.status)}${esc(n.ship)}</h2><div class="muted">reading…</div>`;
+  panelFor = n.ship; panelOpen(true); if (!sideOn) $('sidebtn').onclick();
+  $('panel').innerHTML = `<div class="phead">${sigilBox(n)}<div class="ptitle"><h2 class="pname">${esc(n.ship)}</h2><div class="sub">${esc(n.kind)}</div></div>${closeBtn}</div>`;
   try {
     const d = await cget('/ship/' + n.ship);
     if (panelFor === n.ship) renderPanel(d, n);
@@ -851,63 +890,56 @@ async function select(n) {
 }
 
 let panelData = null;
-const panelSub = (d) => `${esc(d.kind)} · ${d.life === 0 ? 'never booted' : statusText(d.status)}${d.status && d.last ? ' · heard ' + ago(d.last) : ''}`;
+function panelOpen(yes) { $('panel').hidden = !yes; $('browse').hidden = yes; }
+const closeBtn = '<button class="ib pclose" id="pclose" title="Back to the list" aria-label="Back to the list">✕</button>';
+$('panel').addEventListener('click', (e) => { if (e.target.closest('#pclose')) select(null); });
+// above the list: where you are
+function browseHead() {
+  const ctx = sky.ctx;
+  if (ctx) {
+    $('bhd').innerHTML = `<button class="bship" title="About ${esc(ctx.ship)}">${sigilBox(ctx, 40)}<span class="grow"><b>${esc(ctx.ship)}</b><small>${esc(ctx.kind)} · ${ctx.life === 0 ? 'never booted' : statusText(ctx.status)}</small></span><i>›</i></button>`;
+    $('bhd').firstChild.onclick = () => select(ctx);
+  } else $('bhd').innerHTML = '';
+}
+const panelSub = (d) => `${esc(d.kind)} · ${d.life === 0 ? 'never booted' : statusText(d.status)}${d.status && d.last && d.status !== 'dead' ? ' · ' + shortAgo(d.last) : ''}`;
 function renderPanel(d, node = null) {
-  const el = $('panel');
+  const el = $('panel'), top = el.scrollTop, again = panelData && d && panelData.ship === d.ship;
   panelData = d;
-  if (!d) {
-    const ctx = sky.ctx;
-    if (ctx) {
-      const own = ctx.kind === 'galaxy' ? ctx.allStars.filter((s) => !s.adopted).length : null;
-      el.innerHTML = `<div class="phead">${sigilBox(ctx)}<div><h2 class="pname">${dot(ctx.status)}${esc(ctx.ship)}</h2>
-        <div class="sub">${esc(ctx.kind)} · ${ctx.life === 0 ? 'never booted' : statusText(ctx.status)}</div></div></div>
-        <dl class="facts">
-          ${ctx.kind === 'galaxy' ? fact('stars sponsored', ctx.ns) + fact('its own stars', own) + fact('adopted stars', ctx.ns - own) + fact('planets sponsored', ctx.np) : fact('planets sponsored', ctx.n.toLocaleString()) + lfact('sponsor', ctx.parentNode.ship)}
-        </dl>
-        <p class="muted">Click any ship to select it and see details. Click it again to zoom in.</p>`;
-      return;
-    }
-    const st = T ? T.gals.reduce((a, g) => a + g.ns, 0) : 0;
-    const live = T ? T.gals.filter((g) => g.c === 'live').length : 0;
-    el.innerHTML = `<h2 class="pname">The network</h2>
-      <p class="muted">Every ship is drawn under the ship that sponsors it right now, not where it was spawned. Galaxies sit on one spiral. Zoom into a galaxy to see the stars it sponsors, then into a star to see its planets.</p>
-      <dl class="facts">${fact('galaxies', 256)}${fact('sponsored stars', st.toLocaleString())}${fact('galaxies live from you', live)}${fact('points on azimuth', (me?.points ?? 0).toLocaleString())}${fact('viewing from', me?.ship)}</dl>
-`;
-    return;
-  }
-  const sponsorNote = d.sponsor && d.sponsor !== d.parent && d.kind !== 'galaxy' ? ' (adopted, not its parent)' : '';
+  panelOpen(!!d);
+  if (!d) { el.innerHTML = ''; browseHead(); return; }
+  const sponsorNote = d.sponsor && d.sponsor !== d.parent && d.kind !== 'galaxy' ? ' (adopted)' : '';
   const badges = [
-    d.layer && `<span class="badge">azimuth ${esc(d.layer)}</span>`,
-    d.life === 0 && `<span class="badge">never booted (no keys)</span>`,
+    d.layer && `<span class="badge">${esc(d.layer.replace(/^l(\d)$/, 'layer $1'))}</span>`,
+    d.life === 0 && `<span class="badge">never booted</span>`,
     d.target && d.leech && `<span class="badge pal">mutual pal</span>`,
     d.target && !d.leech && `<span class="badge pal">you added them</span>`,
     d.leech && !d.target && `<span class="badge pal">they added you</span>`,
     myChain.has(d.ship) && `<span class="badge pal">your ${d.ship === me?.ship ? 'ship' : 'lineage'}</span>`,
     d.escape && `<span class="badge">escaping to ${esc(d.escape)}</span>`,
-    !node && d.kind !== 'galaxy' && `<span class="badge">not on the chart (no sponsor or not on azimuth)</span>`,
+    !node && d.kind !== 'galaxy' && `<span class="badge">not on the chart</span>`,
   ].filter(Boolean).join('');
   const pal = palParts(d);
   el.innerHTML = `
-    <div class="phead">${sigilBox(d)}<div class="ptitle"><h2 class="pname"><span id="pdot">${dot(d.status)}</span>${esc(d.ship)}</h2>
-    <div class="sub" id="psub">${panelSub(d)}</div>
-    ${opens(node) ? `<button class="primary dive" id="dive">Zoom into ${node.kind === 'galaxy' ? 'its stars' : 'its planets'} ›</button>` : ''}</div></div>
+    <div class="phead">${sigilBox(d)}<div class="ptitle"><h2 class="pname">${esc(d.ship)}</h2>
+    <div class="sub"><span id="pdot">${dot(d.status)}</span><span id="psub">${panelSub(d)}</span></div></div>${closeBtn}</div>
+    ${opens(node) && node !== sky.ctx ? `<button class="dive" id="dive">Go to its ${node.kind === 'galaxy' ? 'stars' : node.kind === 'planet' ? 'moons' : 'planets'}<span>›</span></button>` : ''}
     <div class="seg ptabs" role="tablist">
       <button role="tab" data-ptab="overview">Overview</button>
       <button role="tab" data-ptab="apps">Apps <span id="appcount"></span></button>
     </div>
     <div class="ptab" data-pane="overview">
-      <div class="actrow">${pal.button}<button id="watchbtn" class="${d.watched ? 'on' : ''}" title="${d.watched ? 'stop watching' : 'get a Landscape notification when it stops answering, comes back, or changes on Azimuth'}">${d.watched ? '★ Watching' : '☆ Watch'}</button><button id="tracebtn" title="Check every ship a packet passes through between you and ${esc(d.ship)}">Trace route</button><button id="ping" ${me?.vitals ? '' : 'disabled title="needs %vitals (landscape)"'}>Check connection</button></div>
+      <div class="actrow">${pal.button}<button id="watchbtn" class="${d.watched ? 'on' : ''}" title="${d.watched ? 'Stop watching' : 'Get a notification when it goes quiet, comes back, or changes on Azimuth'}">${d.watched ? '★ Watching' : '☆ Watch'}</button><button id="tracebtn" title="Check every ship a packet passes through between you and ${esc(d.ship)}">Trace route</button><button id="ping" ${me?.vitals ? '' : 'disabled title="Needs %vitals, from Landscape"'}>Check</button></div>
       <div class="actnote">${pal.state}<span id="pingres"></span></div>
       <div class="trace" id="trace"></div>
       <dl class="facts">
-        <div><dt>sponsor</dt><dd>${link(d.sponsor)}${esc(sponsorNote)}</dd></div>
-        ${lfact('parent', d.parent)}
-        ${fact('life / rift', d.life == null ? null : `${d.life} / ${d.rift}`)}
-        ${fact('sponsors', d.residents == null ? null : `${d.residents} ship${d.residents === 1 ? '' : 's'}`)}
-        ${fact('escape requests', d.requests)}
+        ${d.sponsor && d.sponsor !== d.ship ? `<div><dt>sponsor</dt><dd>${link(d.sponsor)}${esc(sponsorNote)}</dd></div>` : ''}
+        ${d.parent && d.parent !== d.sponsor && d.parent !== d.ship ? lfact('parent', d.parent) : ''}
+        ${d.life == null ? '' : fact('life / rift', `${d.life} / ${d.rift}`)}
+        ${d.residents ? fact('sponsors', plural(d.residents, 'ship')) : ''}
+        ${d.requests ? fact('escape requests', d.requests) : ''}
         ${afact('owner', d.owner)}
-        ${afact('management proxy', d.managementProxy)}
-        ${afact('spawn proxy', d.spawnProxy)}
+        ${afact('manager', d.managementProxy)}
+        ${afact('spawner', d.spawnProxy)}
       </dl>
       <div class="badges">${badges}</div>
     </div>
@@ -920,6 +952,7 @@ function renderPanel(d, node = null) {
   if (trace && trace.ship === d.ship) renderTrace();
   const dv = $('dive'); if (dv) dv.onclick = () => dive(node);
   const pb = $('palbtn'); if (pb) pb.onclick = () => palAction(d, node, pb.dataset.act === 'add');
+  el.scrollTop = again ? top : 0;
   loadApps(d.ship);
 }
 
@@ -983,9 +1016,9 @@ function appCard(a, withShip = false, rank = 0) {
 const SELF = 'sextant';
 function installedBtns(a) {
   const t = esc(a.title || a.desk), d = esc(a.desk);
-  if (a.desk === SELF) return '<span class="badge">installed · you are here</span>';
+  if (a.desk === SELF) return '<span class="badge">this app</span>';
   const launch = a.launch && /^\/[^/]/.test(a.launch)
-    ? `<button class="applaunch" data-url="${esc(a.launch)}" data-title="${t}">Launch</button>` : '<span class="badge">installed</span>';
+    ? `<button class="applaunch" data-desk="${d}" data-url="${esc(a.launch)}" data-title="${t}">Launch</button>` : '<span class="badge">installed</span>';
   const un = a.desk === 'base' ? '' : `<button class="appuninstall" data-desk="${d}" data-title="${t}" title="uninstall %${d}">Uninstall</button>`;
   return `<div class="appbtns">${launch}${un}</div>`;
 }
@@ -1041,7 +1074,7 @@ function wireApps(el, ship) {
   });
   for (const k of OPEN_APPS) { const c = [...el.querySelectorAll('.app')].find((x) => x.dataset.key === k); if (c) appDetails(c); else OPEN_APPS.delete(k); }
   el.querySelectorAll('.appinstall').forEach((b) => (b.onclick = () => installApp(ship || b.dataset.ship, b)));
-  el.querySelectorAll('.applaunch').forEach((b) => (b.onclick = () => launchApp(b.dataset.url, b.dataset.title)));
+  el.querySelectorAll('.applaunch').forEach((b) => (b.onclick = () => launchApp(b.dataset.url, b.dataset.title, b.dataset.desk)));
   el.querySelectorAll('.appuninstall').forEach((b) => (b.onclick = () => uninstallApp(b)));
   el.querySelectorAll('.app img').forEach((im) => (im.onerror = () => {
     const t = document.createElement('span');
@@ -1055,7 +1088,7 @@ async function installApp(ship, b) {
   if (!confirm(`Install "${b.dataset.title}" (%${desk}) from ${ship}?\n\nApps run on your ship with full access to it. Only install from publishers you trust.`)) return;
   b.disabled = true; b.textContent = 'installing…';
   const r = await fetch(`${API}/install/${ship}/${encodeURIComponent(desk)}`, { method: 'POST', credentials: 'include' }).catch(() => null);
-  b.textContent = r && r.ok ? 'started · see Landscape' : r && r.status === 403 ? 'log in first' : 'failed';
+  b.textContent = r && r.ok ? 'Installing' : r && r.status === 403 ? 'log in first' : 'failed';
 }
 async function uninstallApp(b) {
   const desk = b.dataset.desk;
@@ -1075,7 +1108,8 @@ async function uninstallApp(b) {
 // Closing the one in view goes back to where it was opened from.
 const LAUNCHED = new Map();   // url -> { title, frame, tab, back }
 const appHash = (url) => '#/app/' + encodeURIComponent(url);
-function launchApp(url, title) {
+function launchApp(url, title, desk) {
+  if (desk && VAN.can.includes('open')) return tell({ vantage: 'open', desk, path: url });
   if (!LAUNCHED.has(url)) {
     const back = location.hash && !location.hash.startsWith('#/app/') ? location.hash : '#/apps';
     const w = document.createElement('div');
@@ -1133,7 +1167,7 @@ function showTab(t) {
 // eth addresses: short, click to copy, with an Etherscan link
 const isAddr = (a) => /^0x[0-9a-f]{40}$/i.test(a || '');
 function afact(k, a) {
-  if (!isAddr(a)) return fact(k, null);
+  if (!isAddr(a)) return '';
   return `<div><dt>${k}</dt><dd class="addr"><button class="copy" data-copy="${esc(a)}" title="copy ${esc(a)}">${esc(a.slice(0, 6) + '…' + a.slice(-4))}</button><a href="#/owner/${esc(a.toLowerCase())}" title="every point this address controls" aria-label="every point this address controls">◎</a><a href="https://etherscan.io/address/${esc(a)}" target="_blank" rel="noopener noreferrer" title="open on Etherscan" aria-label="open on Etherscan">↗</a></dd></div>`;
 }
 async function copyText(t) {
@@ -1157,7 +1191,7 @@ function palParts(d) {
   if (d.target && d.leech) state = '★ mutual pals';
   else if (d.target) state = 'you added them · ' + (d.palAck === true ? 'they got your request; waiting for them to add you back' : d.palAck === false ? 'they rejected the request' : "your request hasn't reached them yet");
   else if (d.leech) state = 'they added you · add them back to become mutuals';
-  else state = 'not a pal';
+  else state = '';
   const btn = d.target
     ? '<button id="palbtn" data-act="del">Remove pal</button>'
     : `<button id="palbtn" class="primary" data-act="add">${d.leech ? 'Add back' : 'Add pal'}</button>`;
@@ -1195,26 +1229,13 @@ const auto = { on: true, n: 0, live: 0, dead: 0, checking: 0, busy: false, sig: 
 try { auto.on = localStorage.getItem('sextant-auto') !== '0'; } catch {}
 const inView = () => sky.drawn.filter((n) => n.life !== 0 && n.ship !== me?.ship).slice(0, AUTO_MAX);
 
-function scanHud() {
-  const btn = $('scanbtn'), res = $('scanres');
-  if (!btn) return;
-  btn.textContent = auto.on ? 'Live status: on' : 'Live status: off';
-  btn.title = auto.on
-    ? 'Ships on screen are checked automatically: one small remote-scry request each, at most every 5 minutes (silent ships back off to once a day), cancelled after 20 seconds if unanswered. Click to pause.'
-    : 'Paused: statuses are whatever your ship last heard. Click to check ships on screen automatically.';
-  const where = sky.ctx ? sky.ctx.ship : 'network';
-  res.innerHTML = auto.on && auto.n
-    ? `${auto.checking ? `scanning ${esc(where)} · ${auto.checking} waiting · ` : ''}<b class="on">${auto.live} online</b> · ${auto.dead} offline · ${auto.n} in view`
-    : '';
-}
-
-$('scanbtn').onclick = () => {
+const scanHud = subtitle;
+function toggleAuto() {
   auto.on = !auto.on;
   try { localStorage.setItem('sextant-auto', auto.on ? '1' : '0'); } catch {}
-  if (!auto.on && held.size) { for (const [n, r] of held) applyResult(n, r); held.clear(); afterApply(true); }
-  scanHud();
+  if (!auto.on) { auto.checking = 0; if (held.size) { for (const [n, r] of held) applyResult(n, r); held.clear(); afterApply(true); } }
   if (auto.on) refreshStatus();
-};
+}
 
 // called after every frame: when the set of ships on screen settles, re-check
 function viewMoved() {
@@ -1230,7 +1251,7 @@ async function refreshStatus() {
   if (!auto.on || auto.busy || document.hidden || !T || $('explore').hidden) return;
   const ships = inView();
   if (sky.sel && !ships.includes(sky.sel)) ships.push(sky.sel);
-  if (!ships.length) { auto.n = 0; scanHud(); return; }
+  if (!ships.length) { auto.n = auto.checking = 0; scanHud(); return; }
   auto.busy = true;
   try {
     const r = await fetch(API + '/status', {
@@ -1403,7 +1424,7 @@ function drawTrace(c, now) {
   for (let k = 1; k < pts.length; k++) {
     const p0 = pts[k - 1], p1 = pts[k], into = p1.i;
     const ok = b < 0 ? !p1.h.waiting : into < b;
-    c.strokeStyle = ok ? P.live : into === b ? P.dead : P.muted;
+    c.strokeStyle = ok ? P.live : into === b ? P.bad : P.muted;
     c.globalAlpha = ok ? 0.85 : 0.6;
     c.setLineDash(ok ? [] : [5, 5]);
     c.lineDashOffset = p1.h.waiting ? -now / 40 : 0;
@@ -1425,10 +1446,10 @@ function drawTrace(c, now) {
     c.globalAlpha = 0.25; c.beginPath(); c.arc(x, y, 8, 0, TAU); c.fill();
   }
   // hop rings and names
-  c.font = '11px ui-monospace, "SF Mono", Menlo, monospace'; c.textAlign = 'left';
+  c.font = '11px "JetBrains Mono", ui-monospace, Menlo, monospace'; c.textAlign = 'left';
   const placed = [];
   for (const p of pts) {
-    const w = p.h.waiting, col = w ? P.ink : p.h.status === 'live' ? P.live : P.dead;
+    const w = p.h.waiting, col = w ? P.ink : p.h.status === 'live' ? P.live : P.bad;
     c.globalAlpha = w ? 0.4 + 0.4 * Math.sin(now / 200) : 0.9;
     c.strokeStyle = col; c.lineWidth = 1.5;
     c.beginPath(); c.arc(p.x, p.y, p.r + 5, 0, TAU); c.stroke();
@@ -1540,10 +1561,11 @@ function anchor(n) {
   return n;
 }
 function drawEscapes(c) {
-  const list = escaping();
+  const one = new Set([sky.sel?.ship, sky.hover?.ship].filter(Boolean)); // both ways: leaving it, or asking to join it
+  const list = showEsc ? escaping() : one.size ? escaping().filter((n) => one.has(n.ship) || one.has(n.escape)) : [];
   if (!list.length) return;
   c.save();
-  c.lineWidth = 1.2; c.strokeStyle = P.accent; c.fillStyle = P.accent;
+  c.lineWidth = 1; c.strokeStyle = P.accent; c.fillStyle = P.accent;
   for (const n of list) {
     const from = anchor(n), to = anchor(T.byName.get(n.escape));
     if (!from || !to || from === to) continue;
@@ -1555,7 +1577,7 @@ function drawEscapes(c) {
     // skip arcs whose box misses the view entirely
     const x0 = Math.min(a0, a1, mx), x1 = Math.max(a0, a1, mx), y0 = Math.min(b0, b1, my), y1 = Math.max(b0, b1, my);
     if (x1 < -10 || y1 < -10 || x0 > sky.w + 10 || y0 > sky.h + 10) continue;
-    c.globalAlpha = (matches(n) ? 0.65 : 0.12) * fade;
+    c.globalAlpha = (matches(n) ? 0.5 : 0.1) * fade;
     c.setLineDash([4, 4]); c.lineDashOffset = 0;
     c.beginPath(); c.moveTo(a0, b0); c.quadraticCurveTo(mx, my, a1, b1); c.stroke();
     c.setLineDash([]);
@@ -1588,27 +1610,23 @@ function drawFeed() {
   const el = $('feed');
   if (!el) return;
   if (!$('evr')) {
-    el.innerHTML = `<div class="lhead"><div class="ltitle"><h2>Feed</h2><span class="count" id="evn"></span></div>
-      <select id="evk" aria-label="Event kind"></select></div>
+    el.innerHTML = `<div class="evhd"><select id="evk" aria-label="Event kind"></select></div>
       <div class="evrows" id="evr"></div>`;
     $('evk').onchange = (e) => { feedUi.kind = e.target.value; drawFeed(); };
   }
   const counts = {};
   for (const e of EVENTS) counts[e.what] = (counts[e.what] || 0) + 1;
-  $('evk').innerHTML = [`<option value="">all events (${EVENTS.length})</option>`,
+  $('evk').innerHTML = [`<option value="">Everything (${EVENTS.length})</option>`,
     ...Object.keys(EVNAME).filter((k) => counts[k]).map((k) => `<option value="${k}">${EVICO[k]} ${EVNAME[k]} (${counts[k]})</option>`)].join('');
   if (feedUi.kind && !counts[feedUi.kind]) feedUi.kind = '';
   $('evk').value = feedUi.kind;
   const rows = EVENTS.filter((e) => !feedUi.kind || e.what === feedUi.kind);
-  $('evn').textContent = rows.length ? `${rows.length}` : '';
-  $('evr').innerHTML = rows.length ? rows.slice(0, 300).map((e) => `<a class="evrow${WATCHED?.has(e.ship) ? ' watched' : ''}" href="#/${esc(e.ship)}"><span class="t" title="${esc(new Date(e.at).toLocaleString())}">${esc(ago(e.at))}</span><span class="evico">${EVICO[e.what] || '•'}</span><span>${evLine(e)}</span></a>`).join('')
-    : '<div class="evnote muted">Nothing yet. Breaches, first boots, key changes, escapes and transfers show up here (and pop up on the map) as they happen.</div>';
+  $('evr').innerHTML = rows.length ? rows.slice(0, 300).map((e) => `<a class="evrow${WATCHED?.has(e.ship) ? ' watched' : ''}" href="#/${esc(e.ship)}"><span class="t" title="${esc(new Date(e.at).toLocaleString())}">${esc(shortAgo(e.at))}</span><span class="evico">${EVICO[e.what] || '•'}</span><span>${evLine(e)}</span></a>`).join('')
+    : '<div class="evnote muted">Nothing yet. Azimuth events show up here as they happen.</div>';
 }
 
 async function ownerView(addr) {
   setTab(''); mapMode(false);
-  const short = addr.slice(0, 6) + '…' + addr.slice(-4);
-  crumbs.innerHTML = `<b>owner ${esc(short)}</b><span class="muted crumbnote">every point this address owns or is a proxy for</span>`;
   if (!/^0x[0-9a-f]{40}$/.test(addr)) { $('view').innerHTML = '<section class="card err">That isn\'t an Ethereum address.</section>'; return; }
   $('view').innerHTML = '<section class="card"><div class="muted evnote">scanning azimuth…</div></section>';
   const pts = await get('/owner/' + addr);
@@ -1652,7 +1670,7 @@ function list(el, title, ships, emptyMsg, extra = null) {
       <div class="lhead">
         <div class="${extra ? 'lrow' : ''}"><div class="ltitle"><h2>${esc(title)}</h2><span class="count">${rows.length.toLocaleString()}${live ? ` · <b class="on">${live} live</b>` : ''}</span></div>
         ${extra ? extra.html : ''}</div>
-        <div class="seg" role="tablist">${Object.keys(filters).map((f) => `<button role="tab" data-f="${f}" class="${f === mode ? 'on' : ''}" aria-selected="${f === mode}">${f}</button>`).join('')}</div>
+        ${ships.length > 12 ? '<div class="seg" role="tablist">' : ''}${(ships.length > 12 ? Object.keys(filters) : []).map((f) => `<button role="tab" data-f="${f}" class="${f === mode ? 'on' : ''}" aria-selected="${f === mode}">${f}</button>`).join('')}${ships.length > 12 ? '</div>' : ''}
       </div>
       <div class="rows">${rows.length ? rows.slice(0, cap).map(row).join('') : `<div class="empty">${esc(emptyMsg)}</div>`}
       ${rows.length > cap ? `<button class="more">show ${Math.min(RENDER_CAP, rows.length - cap)} more of ${(rows.length - cap).toLocaleString()}</button>` : ''}</div>`;
@@ -1662,7 +1680,10 @@ function list(el, title, ships, emptyMsg, extra = null) {
     if (extra?.wire) extra.wire(el);
   };
   draw();
-  // hovering a row lights the ship up on the map
+  hoverRows(el);
+}
+// hovering a row lights the ship up on the map
+function hoverRows(el) {
   el.onmouseover = (e) => {
     const r = e.target.closest('.row'); const n = r && T?.byName.get(r.dataset.ship);
     if (n !== sky.hover) { sky.hover = n && !n.hidden ? n : null; kick(); }
@@ -1670,14 +1691,33 @@ function list(el, title, ships, emptyMsg, extra = null) {
   el.onmouseleave = () => { if (sky.hover) { sky.hover = null; kick(); } };
 }
 
-let listedFor;
+// the list beside the map: what's in view, filtered the same way as the map
+let listedFor, listCap = 300;
+const rowMeta = (n) => (n.life === 0 ? 'never booted' : n.kind === 'galaxy' ? n.ns.toLocaleString() : n.kind === 'star' ? (n.n ? n.n.toLocaleString() : '') : n.status === 'live' && n.last ? shortAgo(n.last) : '');
 function listFor(ctx) {
-  if (listedFor === ctx && (!ctx || ctx.loaded || ctx.kind === 'galaxy')) return;
-  listedFor = ctx;
-  if (!ctx) list($('list'), 'Galaxies', T.gals, 'none');
-  else if (ctx.kind === 'galaxy') list($('list'), `Ships sponsored by ${ctx.ship}`, ctx.kids, 'Sponsors nothing.');
-  else list($('list'), `Planets sponsored by ${ctx.ship}`, ctx.kids, ctx.loaded || !ctx.n ? 'Sponsors no planets.' : 'Zoom in to load its planets.');
+  if (!T || (listedFor === ctx && (!ctx || ctx.loaded || ctx.kind === 'galaxy'))) return;
+  const el = $('list'), same = el._ctx === ctx, top = same ? el.scrollTop : 0;
+  if (!same) listCap = 300;
+  listedFor = ctx; el._ctx = ctx; browseHead();
+  const kids = ctx ? ctx.kids : T.gals, rows = kids.filter(matches), what = !ctx ? 'stars' : ctx.kind === 'galaxy' ? 'planets' : '';
+  el.innerHTML = `${rows.length && what ? `<div class="shd"><span>${rows.length === kids.length ? plural(rows.length, 'ship') : `${rows.length.toLocaleString()} of ${kids.length.toLocaleString()}`}</span><span>${what}</span></div>` : ''}
+    ${rows.slice(0, listCap).map((n) => `<a class="srw${n.c === 'live' ? ' live' : ''}" href="#/${esc(n.ship)}" data-ship="${esc(n.ship)}">${dot(n.status)}<span class="nm">${esc(n.ship)}</span>${n.pal ? '<span class="pals" title="pal">★</span>' : ''}<span class="meta">${esc(rowMeta(n))}</span></a>`).join('')}
+    ${rows.length > listCap ? `<button class="more">Show more of ${rows.length.toLocaleString()}</button>` : ''}
+    ${rows.length ? '' : `<div class="empty">${kids.length ? 'None here' : ctx.loaded || !ctx.n ? 'Sponsors no ships' : 'Reading its planets'}</div>`}`;
+  const more = el.querySelector('.more'); if (more) more.onclick = () => { listCap += 600; listedFor = undefined; listFor(ctx); };
+  el.scrollTop = top;
 }
+$('list').onclick = (e) => { // a second click on where you are, or on a ship with nothing under it, still tells you about it
+  const a = e.target.closest('.srw'), n = a && T.byName.get(a.dataset.ship);
+  if (n && !openable(n)) { e.preventDefault(); location.hash === '#/' + n.ship ? select(n) : (location.hash = '#/' + n.ship); }
+};
+let bTab = 'ships';
+function browseTab(t) {
+  bTab = t; $('list').hidden = t !== 'ships'; $('feed').hidden = t !== 'feed';
+  document.querySelectorAll('.btabs button').forEach((b) => { b.classList.toggle('on', b.dataset.b === t); b.setAttribute('aria-selected', b.dataset.b === t); });
+}
+document.querySelector('.btabs').onclick = (e) => { const b = e.target.closest('button'); if (b) browseTab(b.dataset.b); };
+browseTab('ships');
 
 // ---------------------------------------------------------------- routing
 
@@ -1685,12 +1725,21 @@ function setTab(t) { document.querySelectorAll('.tabs a').forEach((a) => a.class
 function mapMode(on) { $('explore').hidden = !on; $('view').hidden = on; if (on) resize(); }
 const overlay = (msg) => { $('loading').hidden = !msg; if (msg) $('loading').textContent = msg; };
 
+// how to get around, the first time only
+function hint() {
+  try { if (localStorage.getItem('sextant-hinted')) return; } catch { return; }
+  const el = document.createElement('div'); el.className = 'hintpop';
+  el.innerHTML = `<span>${matchMedia('(pointer: coarse)').matches ? 'Pinch to zoom. Tap a ship to see it, and again to go in.' : 'Scroll to zoom, drag to move. Click a ship to see it, and again to go in. Esc goes back out.'}</span><button class="btn">Got it</button>`;
+  el.lastChild.onclick = () => { el.remove(); try { localStorage.setItem('sextant-hinted', '1'); } catch {} };
+  $('stage').append(el);
+}
+
 async function ensureTree() {
   if (T) return;
   overlay('reading the sponsorship tree from azimuth…');
   T = buildTree(await get('/tree'));
   overlay(null);
-  legend();
+  legend(); hint(); listFor(null);
   loadPeers();
   sky.dirty = true; kick();
 }
@@ -1714,7 +1763,6 @@ async function route() {
   try {
     if (!me) {
       me = await get('/me');
-      $('host').textContent = 'via ' + me.ship + (me.public ? ' · public' : '');
       try { const mine = await get('/ship/' + me.ship); myChain = new Set(mine.chain); } catch {}
     }
     if (h.startsWith('app/')) {
@@ -1741,7 +1789,7 @@ async function route() {
       renderPanel(await cget('/ship/' + h), null);
     } else if (n) {
       flyToNode(n, instant);
-      if (n.ship === h && !opens(n)) select(n); else if (sky.sel && sky.sel.ship !== h) select(null);
+      if (n.ship === h && !opens(n)) select(n); else if (sky.sel) select(null); // going in: its ships, not its details
     } else {
       sky.sel = null; panelFor = h;
       renderPanel(await cget('/ship/' + h));
@@ -1754,7 +1802,8 @@ async function route() {
 
 // pals and peers on one page: %pals on the left, every ship we know on the right
 async function pals() {
-  setTab('pals'); mapMode(false); crumbs.innerHTML = `<b>pals &amp; peers</b><span class="muted crumbnote">who ${esc(me?.ship)} knows</span>`;
+  setTab('pals'); mapMode(false);
+  if (!$('wl')) $('view').innerHTML = '<div class="empty">Reading your pals and peers</div>';
   const [ps, pe, w] = await Promise.all([me?.pals ? cget('/pals', 15000) : null, cget('/peers', 15000).catch(() => []), get('/watch').catch(() => [])]);
   if (location.hash !== '#/pals') return;
   WATCHED = new Set(w.map((x) => x.ship));
@@ -1764,12 +1813,13 @@ async function pals() {
     : `<section class="card empty">%pals isn't running on ${esc(me?.ship)}. Install it with <code>|install ~paldev %pals</code>.</section>`}</div>
     <div class="palcol"><section class="card peerscard" id="p"></section></div></div>`;
   if (ps) {
-    list($('m'), 'Mutuals ★', ps.filter((s) => s.target && s.leech), 'No mutual pals yet.');
-    list($('o'), 'You added (waiting on them)', ps.filter((s) => s.target && !s.leech), 'none', {
-      html: `<form class="allyform palform" autocomplete="off"><input placeholder="add a pal: ~sampel-palnet" spellcheck="false" aria-label="Ship to add as a pal"><button>Add</button><span class="muted palnote"></span></form>`,
+    list($('m'), 'Mutuals', ps.filter((s) => s.target && s.leech), 'No mutual pals yet.');
+    list($('o'), 'You added', ps.filter((s) => s.target && !s.leech), 'Nobody waiting', {
+      html: `<form class="allyform palform" autocomplete="off"><input placeholder="Add a pal" spellcheck="false" aria-label="Ship to add as a pal"><button>Add</button><span class="muted palnote"></span></form>`,
       wire: (el) => (el.querySelector('.palform').onsubmit = (e) => { e.preventDefault(); addPal(e.target); }),
     });
-    list($('i'), 'Added you (pending)', ps.filter((s) => s.leech && !s.target), 'none');
+    const pend = ps.filter((s) => s.leech && !s.target); $('i').hidden = !pend.length;
+    list($('i'), 'Added you', pend, 'none');
   }
   peerTree($('p'), pe);
   drawWatch(w);
@@ -1882,7 +1932,7 @@ function peerTree(el, peers) {
           <div class="seg">${['tree', 'flat'].map((m) => `<button data-m="${m}" class="${ptUi.mode === m ? 'on' : ''}">${m}</button>`).join('')}</div>
           <div class="seg">${['all', 'live', 'pals'].map((m) => `<button data-s="${m}" class="${ptUi.show === m ? 'on' : ''}">${m}</button>`).join('')}</div>
           <select class="ptsort" aria-label="Sort peers">${[['live', 'most live'], ['peers', 'most peers'], ['recent', 'last answered'], ['name', 'by name']].map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>
-          ${ptUi.mode === 'tree' ? `<button class="ptall">${anyOpen ? 'fold galaxies' : 'unfold galaxies'}</button>` : ''}
+          ${ptUi.mode === 'tree' ? `<button class="ptall">${anyOpen ? 'Fold' : 'Unfold'}</button>` : ''}
         </div>
         <div class="fresh">${freshLine(all)}</div></div>
       <div class="ptree">${body || '<div class="empty">No peers match.</div>'}</div>`;
@@ -2030,15 +2080,15 @@ function drawWatch(w) {
   if (!el) return;
   w.sort((a, b) => (a.status === 'live') - (b.status === 'live') || a.ship.localeCompare(b.ship));
   const live = w.filter((s) => s.status === 'live').length;
-  el.innerHTML = `<div class="lhead"><div class="ltitle"><h2>Watching ★</h2><span class="count">${w.length}${live ? ` · <b class="on">${live} live</b>` : ''}</span></div>
+  el.innerHTML = `<div class="lhead"><div class="ltitle"><h2>Watching</h2><span class="count">${w.length}${live ? ` · <b class="on">${live} live</b>` : ''}</span></div>
       <form id="watchform" class="allyform" autocomplete="off">
-        <input id="watchq" placeholder="watch a ship: ~sampel-palnet" spellcheck="false" aria-label="Ship to watch">
+        <input id="watchq" placeholder="Watch a ship" spellcheck="false" aria-label="Ship to watch">
         <button>Watch</button><span class="muted" id="watchnote"></span>
       </form></div>
     <div class="watchgrid">${w.length ? w.map((s) => `<div class="wship">${dot(s.status)}<a href="#/${esc(s.ship)}" class="nm">${esc(s.ship)}</a><span class="meta">${esc(s.status === 'live' && s.last ? shortAgo(s.last) : s.status || '')}</span><button class="unwatch" data-ship="${esc(s.ship)}" title="stop watching ${esc(s.ship)}" aria-label="stop watching ${esc(s.ship)}">✕</button></div>`).join('')
       : '<div class="empty">Not watching any ships.</div>'}</div>
-    <div class="muted watchhelp">Watched ships are checked every 5 minutes. You get a Landscape notification when one stops answering, comes back, or changes on Azimuth (breach, key change, escape, transfer).
-      ${me?.hark ? '<button class="watchtest" title="send yourself a sample alert now">send a test alert</button><span id="watchtestnote"></span>' : ''}</div>`;
+    <div class="muted watchhelp">A notification when one goes quiet, comes back, or changes on Azimuth.
+      ${me?.hark ? '<button class="watchtest" title="send yourself a sample alert now">Test</button><span id="watchtestnote"></span>' : ''}</div>`;
   const send = async (ship, add) => {
     const r = await fetch(`${API}/watch/${ship}`, { method: add ? 'POST' : 'DELETE', credentials: 'include' }).catch(() => null);
     if (!r || !r.ok) { $('watchnote').textContent = r && r.status === 403 ? 'log in first' : r && r.status === 400 ? 'not a ship name' : 'failed'; return; }
@@ -2054,7 +2104,7 @@ function drawWatch(w) {
   if (wt) wt.onclick = async () => {
     wt.disabled = true;
     const r = await fetch(`${API}/watch-test`, { method: 'POST', credentials: 'include' }).catch(() => null);
-    $('watchtestnote').textContent = r && r.ok ? ' sent · check Landscape' : r && r.status === 403 ? ' log in first' : ' failed';
+    $('watchtestnote').textContent = r && r.ok ? ' sent' : r && r.status === 403 ? ' log in first' : ' failed';
     setTimeout(() => { wt.disabled = false; }, 3000);
   };
 }
@@ -2081,7 +2131,7 @@ function mergeApps(c) {
   return [...by.values()];
 }
 async function appsView() {
-  setTab('apps'); mapMode(false); crumbs.innerHTML = '<b>apps on the network</b><span class="muted crumbnote">as %treaty knows them</span>';
+  setTab('apps'); mapMode(false);
   clearTimeout(appsUi.poll);
   let c;
   try { c = await get('/catalog'); } catch (e) { $('view').innerHTML = `<section class="card err">${esc(e.message)}</section>`; return; }
@@ -2093,22 +2143,21 @@ async function appsView() {
       <div class="lhead">
         <div class="ltitle"><h2>Apps</h2><span class="count" id="appn"></span></div>
         <form id="allyform" class="allyform" autocomplete="off">
-          <input id="allyq" placeholder="add a publisher: ~sampel-palnet" spellcheck="false" aria-label="Publisher to add">
+          <input id="allyq" placeholder="Add a publisher" spellcheck="false" aria-label="Publisher to add">
           <button>Add</button>
         </form>
       </div>
       <div class="appfilters">
-        <input id="appq" type="search" placeholder="search apps" spellcheck="false" aria-label="Search apps">
+        <input id="appq" type="search" placeholder="Search apps" spellcheck="false" aria-label="Search apps">
         <div class="seg" role="tablist" id="appsort">
           <button data-s="popular">popular</button><button data-s="trending">trending</button><button data-s="az">a–z</button>
         </div>
         <select id="appby" aria-label="Publisher"></select>
         <div class="apphide"><label class="muted"><input type="checkbox" id="apphave"> hide installed</label>
-          <label class="muted"><input type="checkbox" id="appnot"> hide uninstalled</label></div>
+          <label class="muted"><input type="checkbox" id="appnot"> hide uninstalled</label>
+          <label class="muted" title="Counts come from mutual pals running Sextant, and their pals. Each install is anonymous."><input type="checkbox" id="appshare"> share my installs</label></div>
       </div>
-      <div class="sharerow muted"><label><input type="checkbox" id="appshare"> share my installs</label>
-        <span>Install counts come from mutual pals running sextant, and their pals (2 hops), like %hits. Each install is anonymous; only apps installed from a publisher count.</span></div>
-      <div class="appnote muted" id="appnote"></div>
+            <div class="appnote muted" id="appnote"></div>
       <div class="appgrid" id="appgrid"></div>
     </section>`;
     $('appq').oninput = (e) => { appsUi.q = e.target.value.toLowerCase(); drawApps(appsUi.cat); };
@@ -2266,7 +2315,8 @@ setInterval(async () => {
 
 const crumbs = $('crumbs');
 readPalette();
-matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { readPalette(); sky.dirty = true; kick(); });
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', (e) => { if (parent !== window) return; document.documentElement.classList.toggle('light', e.matches); readPalette(); sigilImgs.clear(); sky.dirty = true; kick(); });
+tell({ vantage: 'app', can: ['go', 'theme'] });
 new ResizeObserver(resize).observe(sky.stage);
 window.addEventListener('hashchange', route);
 route();

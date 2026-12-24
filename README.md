@@ -14,7 +14,7 @@
   <code>|install ~nosfyl %sextant</code>
 </p>
 
-![The network: all 256 galaxies on one spiral](docs/screenshots/v1.1/network.png)
+![The network: all 256 galaxies on one spiral](docs/screenshots/v1.4/network.png)
 
 ## What it does
 
@@ -24,36 +24,37 @@ Sextant reads the Azimuth state your ship already keeps and draws the whole netw
 - **Zoom into a galaxy** to see the stars it currently sponsors, winding into it on two, three or four spiral arms. Their planets show up around them as you zoom, so you can see how busy each star's neighbourhood is.
 - **Zoom into a star** to see its planets, laid out the same way. Planets load from your ship only once you zoom close enough to see them.
 - **Moons** your ship has talked to (including your own, which ping their planet) sit on spokes around their planet, star or galaxy.
-- **Ships are placed by sponsor, not by parent.** A star that escaped to another galaxy sits under its new sponsor and gets a dashed gold ring. **Pending escape requests** are drawn as dashed gold arcs to the sponsor they asked for.
-- **Names** stay off the map until you hover over a ship or select it.
+- **Ships are placed by sponsor, not by parent.** A star that escaped to another galaxy sits under its new sponsor. **Pending escape requests** are drawn as dashed arcs to the sponsor they asked for.
+- **The map stays quiet.** Ships that answer glow green and the rest are dim dots. Names and escape requests show for the ship you point at or select. **All, Online, Pals** and **Peers** under the map narrow it and the list beside it, and the layers button next to them has the key and turns on every escape request, adopted ships and ships that were never booted.
+- **The list beside the map** has every ship at the level you're looking at. The button in the corner hides it.
 
 | A galaxy and the stars it sponsors | A star and its planets |
 |---|---|
-| ![~rus and its stars](docs/screenshots/v1.1/galaxy.png) | ![~marzod and its planets](docs/screenshots/v1.1/star.png) |
+| ![~rus and its stars](docs/screenshots/v1.4/galaxy.png) | ![~marzod and its planets](docs/screenshots/v1.4/star.png) |
 
 ### Live status
 
 Ames can't tell you who is online: it only learns about a ship when packets flow, and it marks any idle peer "dead" 30 seconds after the last one. So Sextant asks.
 
-- While the map is open, every booted ship on screen gets one small **remote-scry request** for the hash of its public `%kids` desk. Any answer means **online** (green); no answer within 20 seconds means **offline** (red), and the request is cancelled so nothing keeps retrying in ames.
+- While the map is open, every booted ship on screen gets one small **remote-scry request** for the hash of its public `%kids` desk. Any answer means **online** (green); no answer within 20 seconds means **offline** (dim), and the request is cancelled so nothing keeps retrying in ames.
 - A **radar sweep** turns over the galaxy or star in view while answers are pending, and each ship changes colour as the sweep line passes over it.
 - Each ship **keeps its last result** until the next check finishes, so a re-check never blanks the map.
-- It's polite about traffic: ships that answer are re-checked at most every 5 minutes; silent ones back off to 15 minutes, an hour, 6 hours, then once a day; and at most 50 requests are out at once. In the background only your pals, your watched ships and the galaxies are kept fresh. The **Live status** button on the map pauses it all.
+- It's polite about traffic: ships that answer are re-checked at most every 5 minutes; silent ones back off to 15 minutes, an hour, 6 hours, then once a day; and at most 50 requests are out at once. In the background only your pals, your watched ships and the galaxies are kept fresh. **Live checks** in the layers menu pauses it all.
 
 ### Ship details
 
 Click any ship to select it. Click it again to zoom in.
 
-- Its **sigil** on its status colour, its sponsor, parent, keys and escape requests, and its owner and proxy addresses (copy, open on Etherscan, or **◎** to see everything that address controls).
+- Its **sigil**, green if it answers, its sponsor, parent, keys and escape requests, and its owner and proxy addresses (copy, open on Etherscan, or **◎** to see everything that address controls).
 - **%pals:** whether you're mutuals, whether they got your request, and add or remove them in one click.
 - **☆ Watch:** get a Landscape notification when the ship stops answering, comes back, or changes on Azimuth. Watched ships are checked every 5 minutes and wear a small marker on the map.
 - **Trace route** (below).
-- **Check connection** runs a `%vitals` check for a full diagnosis.
+- **Check** runs a `%vitals` check for a full diagnosis.
 - **Apps:** the desks a ship publishes, via `%treaty`, with install buttons.
 
 | Selected ship | Route trace |
 |---|---|
-| ![~raddem-tidwyt selected](docs/screenshots/v1.1/ship.png) | ![a route traced to ~raddem-tidwyt](docs/screenshots/v1.1/trace.png) |
+| ![~raddem-tidwyt selected](docs/screenshots/v1.4/ship.png) | ![a route traced to ~raddem-tidwyt](docs/screenshots/v1.4/trace.png) |
 
 ### Route tracer
 
@@ -63,41 +64,41 @@ If a hop is silent but a ship behind it answered, that hop is up and has probabl
 
 ### Apps on the network
 
-![the Apps tab](docs/screenshots/v1.2/apps.png)
+![the Apps tab](docs/screenshots/v1.4/apps.png)
 
 The **Apps** tab lists every app your ship knows is published, from the publishers it follows through `%treaty`. Search them, pick a publisher from the dropdown, **hide installed** or **hide uninstalled**, install with a click, or **add a publisher** by name to see what it offers.
 
 Click an app's name for its details: publisher, version, license, website and installs heard of nearby. For a desk you have, Sextant also reads your own ship. It shows where the desk syncs from, whether it's running, its revision and when that landed, and its hash (and whether that matches what the publisher lists). It also shows the file count and size, the kernel versions it runs on, and each agent it starts, with whether that agent is running.
 
-Apps you have get **Launch** and **Uninstall**. Launch opens the app inside Sextant, under its top bar, with a tab of its own next to Network, Pals and Apps. Several can be open at once and stay loaded while you look at the map; the tabs fit their names, and the strip scrolls once it fills. ✕ (or Esc) closes one and takes you back to where you opened it. Uninstall is the same as `|uninstall`: the app stops and its data stays, so reinstalling brings it back.
+Apps you have get **Launch** and **Uninstall**. In [%vantage](https://github.com/nosfyl/vantage), Launch opens the app in a window of its own. Elsewhere it opens inside Sextant, under its top bar, with a tab of its own next to Network, Pals and Apps. Several can be open at once and stay loaded while you look at the map; the tabs fit their names, and the strip scrolls once it fills. ✕ (or Esc) closes one and takes you back to where you opened it. Uninstall is the same as `|uninstall`: the app stops and its data stays, so reinstalling brings it back.
 
 **Popular with your pals.** Like [`%hits`](https://github.com/iko-soy/hits), Sextant gossips installs: each app you installed *from a publisher* is one anonymous "hit", shared with your mutual pals who run Sextant and relayed one more hop to theirs (via [`/lib/gossip`](https://github.com/fang-/suite)). Each install carries a random id, so relayed copies count once and an uninstall takes its hit back. The Apps tab can then rank apps as **popular** (installs heard of nearby) or **trending** (each install counts half as much each day), and shows apps you only know about through pals. Desks you made yourself (`|new-desk`, or installed from a file) are never shared, and **share my installs** turns it off.
 
 ### Pals and peers
 
-![the Pals tab](docs/screenshots/v1.2/pals.png)
+![the Pals tab](docs/screenshots/v1.4/pals.png)
 
 The **Pals** tab puts the ships you care about on one page:
 
-- **Watching ★** at the top: add a ship by name, see each one's status, and ✕ to stop. You get a Landscape notification when a watched ship stops answering, comes back, or changes on Azimuth. **Send a test alert** shows you what one looks like.
+- **Watching ★** at the top: add a ship by name, see each one's status, and ✕ to stop. You get a Landscape notification when a watched ship stops answering, comes back, or changes on Azimuth. **Test** shows you what one looks like.
 - **%pals** below it: mutuals, the pals you added (with a box to add more), and the ones who added you.
 - **Peers** on the right: every ship your ship has talked to, packed into a grid. Each galaxy is a band, open by default, with a bar for how much of it is live. Its stars are tiles with one pip per peer under them (live first, and in proportion once a pip stands for several ships); open a tile to spread its planets out as chips. Sort by most live, most peers, last answered or name; filter to live ships or pals; or flip to one flat list. Pals are outlined: ★ mutual, ☆ you added them, ⇠ they added you.
 
-**Is the count current?** Each galaxy band shows how long since its stalest peer was checked (green within 15 minutes, gold within the hour, red after that or never), and the header shows how much of the list was checked within the hour. **Recheck stale** asks every peer that's gone an hour without a check, stalest first; the **↻** on a band rechecks that galaxy now. A recheck keeps about 45 requests out at once and tops up as answers land, and the counts update as it goes. Asking a ship makes it a peer, so rechecking also grows the list with ships your ship hadn't heard from.
+**Is the count current?** Each galaxy band shows how long since its stalest peer was checked (green within 15 minutes, then dimmer), and the header shows how much of the list was checked within the hour. **Recheck stale** asks every peer that's gone an hour without a check, stalest first; the **↻** on a band rechecks that galaxy now. A recheck keeps about 45 requests out at once and tops up as answers land, and the counts update as it goes. Asking a ship makes it a peer, so rechecking also grows the list with ships your ship hadn't heard from.
 
 Sextant also rechecks in the background, whether or not the page is open. The **auto** setting (off, 3h, 6h or 1d; 6h by default) is the longest any peer goes unchecked. Each minute it asks the stalest few, up to 40 at a time.
 
 ### Azimuth feed and owners
 
-The **Feed** sits under the ship list on the Network page: what `%azimuth` reports as it happens, filtered by kind. Breaches, first boots and key changes, escape requests and cancellations, completed escapes, transfers and moves to layer 2. New events also pop up on the map, and a completed escape glides the ship over to its new sponsor.
+**Activity**, next to the ship list on the Network page, is what `%azimuth` reports as it happens, filtered by kind. Breaches, first boots and key changes, escape requests and cancellations, completed escapes, transfers and moves to layer 2. New events also pop up on the map, and a completed escape glides the ship over to its new sponsor.
 
 Click **◎** next to any address, or search for an `0x…` address, to see every point it owns or is a proxy for, and highlight them on the map.
 
-![the points one address controls](docs/screenshots/v1.1/owner.png)
+![the points one address controls](docs/screenshots/v1.4/owner.png)
 
-### Widgets for Vantage
+### In Vantage
 
-If you run [%vantage](https://github.com/nosfyl/vantage), Sextant adds four widgets to its **Add widget** menu:
+In a [%vantage](https://github.com/nosfyl/vantage) window, Sextant wears your theme: accent, light or dark, and corners, changing as you change them. It also adds four widgets to the **Add widget** menu:
 
 - **Radar:** your pals and watched ships on rings around you (galaxies inside, then stars, planets, moons), lit up as the sweep passes. Watched ships are circled.
 - **Watchlist:** watched ships, silent ones first. Click one to check it now, click its sigil to open it, or type a name to watch another.
@@ -107,9 +108,9 @@ If you run [%vantage](https://github.com/nosfyl/vantage), Sextant adds four widg
 ### Finding ships
 
 - **Search** suggests galaxies, stars, loaded planets, your pals and your peers as you type, and accepts Ethereum addresses.
-- The **legend** filters the map by status, pals, or peers (the ships your ship has talked to, plus the galaxies and stars they live under).
+- The filters under the map show ships that are online, pals, or peers (the ships your ship has talked to, plus the galaxies and stars they live under).
 
-![search](docs/screenshots/v1.1/search.png)
+![search](docs/screenshots/v1.4/search.png)
 
 ## Install
 

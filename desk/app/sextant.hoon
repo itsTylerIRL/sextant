@@ -644,6 +644,11 @@
   ::
       [%icon ~]
     (give (respond 'image/png' (file /web/icon/png)))
+  ::
+      [%fonts ?(%jetbrains %sharetech) ~]
+    %-  give
+    :-  [200 ~[['content-type' 'font/woff2'] ['cache-control' 'max-age=604800']]]
+    `.^(octs %cx (bp q.byk.bowl /web/fonts/[i.t.site]/woff2))
   ::  widgets for %vantage (see /vantage/json)
   ::
       [%widgets ?(%radar %watchlist %galaxies %azimuth) ~]
