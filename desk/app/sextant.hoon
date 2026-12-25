@@ -917,6 +917,7 @@
         vitals+b+(running %vitals)
         points+(numb ~(wyt by points:nas))
         hark+b+(running %hark)
+        groups+b+(running %groups)
         sweep+?~(sweep ~ (numb (div u.sweep ~s1)))
     ==
   ::  /api/ship/~sampel: one ship in detail

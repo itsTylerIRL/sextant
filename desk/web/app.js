@@ -114,7 +114,7 @@ addEventListener('message', (e) => {
   if (parent === window || e.source !== parent || e.origin !== location.origin || !e.data || !e.data.vantage) return;
   const m = e.data, root = document.documentElement;
   if (m.vantage === 'app') VAN.can = m.can || [];
-  else if (m.vantage === 'go' && typeof m.path === 'string') location.hash = m.path.split('#')[1] || '#/';
+  else if (m.vantage === 'go' && typeof m.path === 'string') { const [at, h] = m.path.split('#'); wantInfo = asksInfo(at); goTo('#' + (h || '/')); }
   else if (m.vantage === 'theme' && m.vars) {
     root.classList.toggle('light', !!m.light);
     for (const k in m.vars) if (/^--[a-z0-9-]+$/.test(k)) root.style.setProperty(k, m.vars[k]);
@@ -938,7 +938,7 @@ function renderPanel(d, node = null) {
       <button role="tab" data-ptab="apps">Apps <span id="appcount"></span></button>
     </div>
     <div class="ptab" data-pane="overview">
-      <div class="actrow">${pal.button}<button id="watchbtn" class="${d.watched ? 'on' : ''}" title="${d.watched ? 'Stop watching' : 'Get a notification when it goes quiet, comes back, or changes on Azimuth'}">${d.watched ? '★ Watching' : '☆ Watch'}</button><button id="tracebtn" title="Check every ship a packet passes through between you and ${esc(d.ship)}">Trace route</button><button id="ping" ${me?.vitals ? '' : 'disabled title="Needs %vitals, from Landscape"'}>Check</button></div>
+      <div class="actrow">${me?.groups && d.ship !== me.ship ? `<button id="msgbtn"${pal.button ? ' class="wide"' : ''}>Message</button>` : ''}${pal.button}<button id="watchbtn" class="${d.watched ? 'on' : ''}" title="${d.watched ? 'Stop watching' : 'Get a notification when it goes quiet, comes back, or changes on Azimuth'}">${d.watched ? '★ Watching' : '☆ Watch'}</button><button id="tracebtn" title="Check every ship a packet passes through between you and ${esc(d.ship)}">Trace route</button><button id="ping" ${me?.vitals ? '' : 'disabled title="Needs %vitals, from Landscape"'}>Check</button></div>
       <div class="actnote">${pal.state}<span id="pingres"></span></div>
       <div class="trace" id="trace"></div>
       <dl class="facts">
@@ -959,6 +959,7 @@ function renderPanel(d, node = null) {
   $('ping').onclick = () => ping(d.ship);
   $('tracebtn').onclick = () => startTrace(d.ship);
   $('watchbtn').onclick = () => toggleWatch(d, node);
+  const mb = $('msgbtn'); if (mb) mb.onclick = () => message(d.ship);
   if (trace && trace.ship === d.ship) renderTrace();
   const dv = $('dive'); if (dv) dv.onclick = () => dive(node);
   const pb = $('palbtn'); if (pb) pb.onclick = () => palAction(d, node, pb.dataset.act === 'add');
@@ -1139,6 +1140,18 @@ function launchApp(url, title, desk) {
   }
   const h = appHash(url);
   if (location.hash === h) route(); else location.hash = h;
+}
+// a DM: in Vantage's own Messages if it has them, or else in Tlon. Tlon has no
+// address that starts a DM (one it doesn't have yet is a blank page), so for
+// somebody new we open its front page with their name ready to paste
+async function message(ship) {
+  if (VAN.can.includes('message')) return tell({ vantage: 'message', ship });
+  const has = await fetch('/~/scry/chat/dm.json', { credentials: 'include' }).then((r) => r.json()).then((l) => l.includes(ship)).catch(() => true);
+  if (has) return launchApp('/apps/groups/dm/' + ship, 'Tlon ' + ship, 'groups');
+  const note = await copyText(ship) ? `${ship} copied: press + in Tlon and paste it` : `Press + in Tlon and enter ${ship}`;
+  if ($('pingres')) $('pingres').textContent = note;
+  launchApp('/apps/groups/', 'Tlon', 'groups');
+  const a = LAUNCHED.get('/apps/groups/'); if (a) a.frame.querySelector('.afbar .muted').textContent = note;
 }
 function closeApp(url) {
   const a = LAUNCHED.get(url);
@@ -1773,8 +1786,13 @@ async function locate(name) {
   return null;
 }
 
-let firstRoute = true;
+// a link with ?info before the # (Messages in Vantage uses it) is about the ship
+// itself: open its details even if it has ships to go into. Good for one trip
+const asksInfo = (at) => /[?&]info\b/.test(at);
+let firstRoute = true, wantInfo = asksInfo(location.search);
+if (wantInfo) history.replaceState(history.state, '', location.pathname + location.hash);
 async function route() {
+  const info = wantInfo; wantInfo = false;
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
   try {
     if (!me) {
@@ -1805,7 +1823,7 @@ async function route() {
       renderPanel(await cget('/ship/' + h), null);
     } else if (n) {
       flyToNode(n, instant);
-      if (n.ship === h && !opens(n)) select(n); else if (sky.sel) select(null); // going in: its ships, not its details
+      if (n.ship === h && (info || !opens(n))) select(n); else if (sky.sel) select(null); // going in: its ships, not its details
     } else {
       sky.sel = null; panelFor = h;
       renderPanel(await cget('/ship/' + h));

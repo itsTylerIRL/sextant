@@ -124,7 +124,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .sigil { flex: none; display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid var(--line2); border-radius: var(--r-box); color: var(--text2); overflow: hidden; } .sigil svg { width: 78%; height: 78%; display: block; } .sigil svg rect { fill: transparent; } .sigil.live { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); } .bship .sigil { width: 40px; height: 40px; }
 .dive { display: flex; justify-content: space-between; width: 100%; padding: 7px 12px; margin-bottom: 12px; color: var(--acc); }
 .ptabs { display: flex; margin-bottom: 14px; } .ptabs button { flex: 1; } .ptabs span:not(:empty) { margin-left: 4px; color: var(--dim); }
-.actrow { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .actrow button { font-size: 11px; padding: 6px 8px; } #watchbtn.on { border-color: var(--acc); color: var(--acc); }
+.actrow { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .actrow button { font-size: 11px; padding: 6px 8px; } .actrow .wide { grid-column: 1 / -1; } #watchbtn.on { border-color: var(--acc); color: var(--acc); }
 .actnote { display: flex; flex-direction: column; margin: 8px 0 14px; font-size: 11px; color: var(--dim); } .actnote .pal { color: var(--acc); }
 .facts { margin: 0; display: grid; } .facts div { min-width: 0; } .facts dt { color: var(--dim); font-size: 11px; } .facts dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .facts a:hover { color: var(--acc); }
 .panel .facts div { display: flex; justify-content: space-between; gap: 14px; padding: 6px 0; border-top: 1px solid var(--line); } .panel .facts dt { flex: none; }
